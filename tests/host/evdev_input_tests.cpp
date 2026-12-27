@@ -305,13 +305,25 @@ void reports_preserve_all_buttons_and_discard_dropped_ones() {
     stream.send({
         {.type = EV_KEY, .code = BTN_LEFT, .value = 1},
         {.type = EV_KEY, .code = BTN_RIGHT, .value = 1},
+        {.type = EV_KEY, .code = BTN_MIDDLE, .value = 1},
         {.type = EV_SYN, .code = SYN_REPORT, .value = 0},
         {.type = EV_KEY, .code = BTN_LEFT, .value = 0},
         {.type = EV_SYN, .code = SYN_DROPPED, .value = 0},
         {.type = EV_SYN, .code = SYN_REPORT, .value = 0},
     });
+    // The pinned evdev binding numbers right before middle. Newer Visor
+    // uses the same primary, middle and secondary numbers across all hosts.
+#ifdef VESPER_VISOR_AUX_INPUT
+    constexpr std::array buttons{
+        visor::host::kPointerPrimary,
+        visor::host::kPointerSecondary,
+        visor::host::kPointerMiddle,
+    };
+#else
+    constexpr std::array buttons{1U, 2U, 3U};
+#endif
     Event event;
-    for (const std::uint32_t button : {1U, 2U}) {
+    for (const std::uint32_t button : buttons) {
         VESPER_CHECK(stream.input.poll_next(event));
         const auto* down = std::get_if<PointerDown>(&event);
         VESPER_CHECK(down != nullptr);

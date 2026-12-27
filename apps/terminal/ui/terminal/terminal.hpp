@@ -83,10 +83,10 @@ class Terminal final : public visor::ui::Widget {
     bool capture_event(const visor::host::Event& event) noexcept;
 
     // Grid readback for judgments.
-    [[nodiscard]] int cols() const noexcept { return cols_; }
-    [[nodiscard]] int rows() const noexcept { return rows_; }
-    [[nodiscard]] int cursor_col() const noexcept { return cursor_col_; }
-    [[nodiscard]] int cursor_row() const noexcept { return cursor_row_; }
+    [[nodiscard]] int cols() const noexcept;
+    [[nodiscard]] int rows() const noexcept;
+    [[nodiscard]] int cursor_col() const noexcept;
+    [[nodiscard]] int cursor_row() const noexcept;
     [[nodiscard]] char32_t cell(int col, int row) const noexcept;
 
     /// Codes arrive per events.hpp's text-host convention: printable keys as
@@ -96,7 +96,7 @@ class Terminal final : public visor::ui::Widget {
     void on_key_down(std::uint32_t code, visor::host::Modifiers modifiers) noexcept override;
 
     /// A screen takes typing, so Tab traversal may hand it the focus.
-    [[nodiscard]] bool focusable() const noexcept override { return true; }
+    [[nodiscard]] bool focusable() const noexcept override;
 
   protected:
     void on_draw(const visor::ui::Painter& painter) const noexcept override;
@@ -170,9 +170,9 @@ class Terminal final : public visor::ui::Widget {
  */
 class LoopbackSource final : public TerminalSource {
   public:
-    explicit LoopbackSource(Terminal& echo) noexcept : echo_{&echo} {}
+    explicit LoopbackSource(Terminal& echo) noexcept;
 
-    void send(std::string_view bytes) noexcept override { echo_->receive(bytes); }
+    void send(std::string_view bytes) noexcept override;
 
   private:
     Terminal* echo_;

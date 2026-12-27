@@ -101,8 +101,8 @@ class EvdevInput {
 
     void close() noexcept;
 
-    [[nodiscard]] bool ready() const noexcept { return fd_ >= 0; }
-    [[nodiscard]] int fd() const noexcept { return fd_; }
+    [[nodiscard]] bool ready() const noexcept;
+    [[nodiscard]] int fd() const noexcept;
 
     /// Drains pending input and hands out one translated event. Non-blocking;
     /// false when no complete word produced anything.

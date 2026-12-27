@@ -5,6 +5,7 @@
 #include "fonts/demo_font.hpp"
 #include "host/evdev_input.hpp"
 #include "host/fake_session_host.hpp"
+#include "shell/panel.hpp"
 #include "ui/desktop/desktop.hpp"
 #include "ui/icon/icon.hpp"
 #include "ui/style/style.hpp"
@@ -84,7 +85,8 @@ struct Scene {
     visor::ui::InputRouter input{};
     visor::ui::DirtyRegions dirty{};
     Strip strip{};
-    Desktop desktop{kScreenBounds, "VESPER", vesper::fonts::kDemoFont, visor::ui::kLightTheme};
+    Desktop desktop{kScreenBounds, visor::ui::kLightTheme};
+    vesper::shell::Panel panel{kScreenBounds, "VESPER", vesper::fonts::kDemoFont};
     Icon icon{kIconBounds, kArt, "DEMO", vesper::fonts::kDemoFont};
     WindowFrame win{kWinBounds, "APP", vesper::fonts::kDemoFont, kScreenBounds};
     int opened = 0;
@@ -103,7 +105,7 @@ struct Scene {
 
     [[nodiscard]] bool build() {
         icon.set_on_activate(&Scene::on_open, this);
-        if (!desktop.add_child(&icon)) {
+        if (!desktop.add_child(&panel) || !desktop.add_child(&icon)) {
             return false;
         }
         if (!win.initialize()) {

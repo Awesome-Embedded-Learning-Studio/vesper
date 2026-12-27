@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "visor/base/geometry/point.hpp"
@@ -15,11 +16,16 @@
 #include "visor/bindings/events/key_words.hpp"
 #include "visor/bindings/events/modifiers.hpp"
 #include "visor/canvas/color.hpp"
-#include "visor/base/text/utf8.hpp"
 #include "visor/draw/mono_font.hpp"
 #include "visor/ui/painter.hpp"
 #include "visor/ui/text.hpp"
 #include "visor/ui/widgets/widget.hpp"
+
+#if __has_include("visor/ui/widgets/base/text/utf8.hpp")
+#    include "visor/ui/widgets/base/text/utf8.hpp"
+#else
+#    include "visor/base/text/utf8.hpp"
+#endif
 
 namespace vesper::desktop {
 namespace {
@@ -81,6 +87,28 @@ namespace {
 }
 
 } // namespace
+
+LoopbackSource::LoopbackSource(Terminal& echo) noexcept : echo_{&echo} {}
+
+void LoopbackSource::send(std::string_view bytes) noexcept {
+    echo_->receive(bytes);
+}
+
+int Terminal::cols() const noexcept {
+    return cols_;
+}
+int Terminal::rows() const noexcept {
+    return rows_;
+}
+int Terminal::cursor_col() const noexcept {
+    return cursor_col_;
+}
+int Terminal::cursor_row() const noexcept {
+    return cursor_row_;
+}
+bool Terminal::focusable() const noexcept {
+    return true;
+}
 
 Terminal::Terminal(RectI bounds, const visor::draw::MonoFont& font,
                    const visor::draw::MonoFont* wide_font) noexcept
@@ -215,10 +243,10 @@ void Terminal::receive(std::string_view bytes) noexcept {
                 utf8_pending_.clear();
             }
             utf8_pending_.push_back(static_cast<char>(byte));
-            if (static_cast<int>(utf8_pending_.size()) == utf8_need_) {
+            if (std::cmp_equal(utf8_pending_.size(), utf8_need_)) {
                 std::size_t pos = 0;
                 const auto codepoint = visor::base::text::decode_utf8_next(utf8_pending_, pos);
-                utf8_need_    = 0;
+                utf8_need_ = 0;
                 utf8_pending_.clear();
                 if (codepoint.has_value()) {
                     put(*codepoint);
@@ -463,22 +491,22 @@ void Terminal::on_draw(const visor::ui::Painter& painter) const noexcept {
             std::array<char, 4> encoded{};
             std::size_t encoded_len = 0;
             if (codepoint <= 0x7F) {
-                encoded[0]   = static_cast<char>(codepoint);
+                encoded[0] = static_cast<char>(codepoint);
                 encoded_len = 1;
             } else if (codepoint <= 0x7FF) {
-                encoded[0] = static_cast<char>(0xC0 | (codepoint >> 6));
-                encoded[1] = static_cast<char>(0x80 | (codepoint & 0x3F));
+                encoded[0] = static_cast<char>(0xC0U | (codepoint >> 6U));
+                encoded[1] = static_cast<char>(0x80U | (codepoint & 0x3FU));
                 encoded_len = 2;
             } else if (codepoint <= 0xFFFF) {
-                encoded[0] = static_cast<char>(0xE0 | (codepoint >> 12));
-                encoded[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-                encoded[2] = static_cast<char>(0x80 | (codepoint & 0x3F));
+                encoded[0] = static_cast<char>(0xE0U | (codepoint >> 12U));
+                encoded[1] = static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
+                encoded[2] = static_cast<char>(0x80U | (codepoint & 0x3FU));
                 encoded_len = 3;
             } else {
-                encoded[0] = static_cast<char>(0xF0 | (codepoint >> 18));
-                encoded[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F));
-                encoded[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-                encoded[3] = static_cast<char>(0x80 | (codepoint & 0x3F));
+                encoded[0] = static_cast<char>(0xF0U | (codepoint >> 18U));
+                encoded[1] = static_cast<char>(0x80U | ((codepoint >> 12U) & 0x3FU));
+                encoded[2] = static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
+                encoded[3] = static_cast<char>(0x80U | (codepoint & 0x3FU));
                 encoded_len = 4;
             }
             const std::string_view encoded_view{encoded.data(), encoded_len};

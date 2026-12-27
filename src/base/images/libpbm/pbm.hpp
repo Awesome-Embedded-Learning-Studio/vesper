@@ -34,16 +34,15 @@ struct PbmImage {
 
     /// A read-only view over the raster. The view borrows this image's
     /// storage: keep the PbmImage alive as long as the bitmap is drawn.
-    [[nodiscard]] visor::draw::MonoBitmap bitmap() const noexcept {
-        return visor::draw::MonoBitmap{.width = width, .height = height, .rows = rows};
-    }
+    [[nodiscard]] visor::draw::MonoBitmap bitmap() const noexcept;
 };
 
 /// Decodes P4 bytes, or carries the PbmError saying why the bytes are not
 /// one. Comments (# to end of line) are accepted anywhere the format's
 /// common header allows them. The raster must carry exactly the bytes the
 /// dims promise; trailing junk beyond it is ignored.
-[[nodiscard]] std::expected<PbmImage, PbmError> decode_pbm(std::span<const std::uint8_t> bytes) noexcept;
+[[nodiscard]] std::expected<PbmImage, PbmError>
+decode_pbm(std::span<const std::uint8_t> bytes) noexcept;
 
 /// Reads one whole file as bytes; false on any open or read failure, leaving
 /// out empty. The desktop is a userland program and may touch the filesystem,

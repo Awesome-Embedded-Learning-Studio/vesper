@@ -15,11 +15,11 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-# Diagnoses reach vesper-owned headers only (src/base, src/ui, src/host,
-# src/compositor, assets/fonts, assets/icons, tests). Borrowed visor headers
+# Diagnose the compositor, protocol, runtime, shell and widget headers in
+# addition to host bindings, applications and assets. Borrowed visor headers
 # stay out of scope: this repo must not modify them, so it does not lint them
 # either -- visor checks its own tree.
-HeaderFilterRegex: 'base/|ui/|host/|compositor/|fonts/|icons/'
+HeaderFilterRegex: 'base/|ui/|host/|compositor/|protocol/|runtime/|shell/|wm/|input/|apps/|fonts/|icons/'
 FormatStyle: file
 CheckOptions:
   # clangd's stdlib map carries no entry for poll.h, so include-cleaner

@@ -1,8 +1,8 @@
 #include "cases.hpp"
-#include "compositor/guest_spawn.hpp"
-#include "compositor/server.hpp"
-#include "compositor/shell.hpp"
-#include "compositor/surface.hpp"
+#include "protocol/wayland/server.hpp"
+#include "protocol/wayland/shell.hpp"
+#include "protocol/wayland/surface.hpp"
+#include "runtime/guest_spawn.hpp"
 #include "testing.hpp"
 
 #include "fonts/term_font.hpp"
@@ -25,8 +25,8 @@
 
 namespace {
 
-using vesper::compositor::GuestSpawn;
-using vesper::compositor::Server;
+using vesper::runtime::GuestSpawn;
+using vesper::wayland::Server;
 
 // The grid the program is born with, the same walk it folds to compile
 // time: 80x24 cells over the term font's own measure.
@@ -72,7 +72,7 @@ bool await(Server& server, Predicate done) noexcept {
 /// How many distinct pixel words the surface's first rows hold: the empty
 /// screen is ground plus caret, and text adds the glyphs' dress -- three
 /// colors is the word "the program's bytes landed".
-int distinct_words(const vesper::compositor::Surface::Frame& frame, int rows) noexcept {
+int distinct_words(const vesper::wayland::Surface::Frame& frame, int rows) noexcept {
     if (frame.view.words == nullptr) {
         return 0;
     }
@@ -117,7 +117,7 @@ void run_terminal_birth_tests() {
 
     // The window stands: one shell face, titled, sized to the grid.
     VESPER_CHECK(await(server, [&] { return server.shell_surface_count() == 1; }));
-    vesper::compositor::ShellSurface* shell = server.shell_surface(0);
+    vesper::wayland::ShellSurface* shell = server.shell_surface(0);
     VESPER_CHECK(shell != nullptr);
     if (shell == nullptr) {
         return;

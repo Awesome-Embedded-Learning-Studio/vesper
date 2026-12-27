@@ -1,5 +1,6 @@
 #include "ui/remote_canvas/remote_canvas.hpp"
 
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <array>
@@ -8,6 +9,7 @@
 #include <cstring>
 
 #include "session/wire.hpp"
+#include "ui/paint_pixels.hpp"
 #include "visor/base/geometry/point.hpp"
 #include "visor/base/geometry/rect.hpp"
 #include "visor/bindings/events.hpp"
@@ -150,8 +152,7 @@ void RemoteCanvas::forward(visor::host::Event event) noexcept {
 }
 
 void RemoteCanvas::on_draw(const visor::ui::Painter& painter) const noexcept {
-    painter.draw_image(bounds().pos, image_.data(), bounds().size.w, bounds().size.h,
-                       static_cast<std::size_t>(bounds().size.w));
+    paint_xrgb(painter, bounds(), image_);
 }
 
 void RemoteCanvas::on_key_down(std::uint32_t code, visor::host::Modifiers modifiers) noexcept {
@@ -164,9 +165,6 @@ void RemoteCanvas::on_key_up(std::uint32_t code, visor::host::Modifiers modifier
 
 void RemoteCanvas::on_pointer_down(visor::base::PointI at,
                                    visor::host::Modifiers modifiers) noexcept {
-    // Button one, the primary: the router's callbacks carry no button of
-    // their own, and the wire's button lane waits for the desk's capture
-    // layer to fill it.
     forward(visor::host::Event{
         visor::host::PointerDown{.button = 1, .pos = local(at), .modifiers = modifiers}});
 }
@@ -174,6 +172,20 @@ void RemoteCanvas::on_pointer_down(visor::base::PointI at,
 void RemoteCanvas::on_pointer_up(visor::base::PointI at) noexcept {
     forward(visor::host::Event{visor::host::PointerUp{.button = 1, .pos = local(at)}});
 }
+
+#ifdef VESPER_VISOR_AUX_INPUT
+void RemoteCanvas::on_aux_pointer_down(const visor::host::PointerDown& event) noexcept {
+    auto translated = event;
+    translated.pos = local(event.pos);
+    forward(translated);
+}
+
+void RemoteCanvas::on_aux_pointer_up(const visor::host::PointerUp& event) noexcept {
+    auto translated = event;
+    translated.pos = local(event.pos);
+    forward(translated);
+}
+#endif
 
 void RemoteCanvas::on_pointer_move(visor::base::PointI at) noexcept {
     forward(visor::host::Event{visor::host::PointerMove{.pos = local(at)}});

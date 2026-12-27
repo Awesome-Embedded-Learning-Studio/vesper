@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="vesper_shell_v1">
+  <interface name="vesper_shell_v1" version="1">
+    <description summary="the panel's private desktop connection">
+      Only the connection handed to the configured shell process can see and
+      bind this global. One binding owns at most one panel. Its lifetime does
+      not govern applications. On entry and after each change the compositor
+      sends a full reset, zero or more windows, then done. IDs live until the
+      corresponding window is unmapped. Stale actions are ignored.
+    </description>
+    <enum name="edge">
+      <entry name="bottom" value="0"/>
+      <entry name="top" value="1"/>
+      <entry name="left" value="2"/>
+      <entry name="right" value="3"/>
+    </enum>
+    <enum name="action">
+      <entry name="activate" value="0"/>
+      <entry name="minimize" value="1"/>
+      <entry name="maximize" value="2"/>
+      <entry name="restore" value="3"/>
+      <entry name="fullscreen" value="4"/>
+      <entry name="snap_left" value="5"/>
+      <entry name="snap_right" value="6"/>
+      <entry name="close" value="7"/>
+    </enum>
+    <enum name="flags" bitfield="true">
+      <entry name="focused" value="1"/>
+      <entry name="minimized" value="2"/>
+      <entry name="maximized" value="4"/>
+      <entry name="fullscreen" value="8"/>
+    </enum>
+    <enum name="program">
+      <entry name="files" value="0"/>
+      <entry name="terminal" value="1"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="attach">
+      <description summary="assign the panel role before the first buffer">
+        The reservation starts with the first committed buffer and ends on
+        unmap or disconnect. The buffer is centered along the selected edge.
+        Its thickness must equal extent and not exceed half the output.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="edge" type="uint" enum="edge"/>
+      <arg name="extent" type="uint"/>
+    </request>
+    <request name="act">
+      <arg name="id" type="uint"/>
+      <arg name="action" type="uint" enum="action"/>
+    </request>
+    <request name="launch">
+      <arg name="program" type="uint" enum="program"/>
+    </request>
+    <request name="replace">
+      <description summary="switch to the other configured shell">
+        The compositor chooses the executable. No paths or commands are accepted.
+      </description>
+    </request>
+    <request name="set_menu">
+      <description summary="report a transient menu on the panel">
+        While open, the first outside press or Escape dismisses the menu
+        rather than activating a window beneath it. No key data is forwarded.
+      </description>
+      <arg name="open" type="uint" summary="one when open, zero when closed"/>
+    </request>
+    <event name="output">
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="reset"/>
+    <event name="window">
+      <arg name="id" type="uint"/>
+      <arg name="title" type="string"/>
+      <arg name="app_id" type="string"/>
+      <arg name="flags" type="uint" enum="flags"/>
+    </event>
+    <event name="done"/>
+    <event name="click">
+      <arg name="x" type="int" summary="surface-local x"/>
+      <arg name="y" type="int" summary="surface-local y"/>
+      <arg name="button" type="uint" summary="1 for primary, 3 for secondary"/>
+    </event>
+    <event name="notice">
+      <arg name="message" type="string"/>
+    </event>
+    <event name="dismiss"/>
+  </interface>
+</protocol>

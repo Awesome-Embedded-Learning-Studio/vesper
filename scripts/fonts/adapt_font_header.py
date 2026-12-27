@@ -11,6 +11,9 @@ vesper::fonts, and a MonoFont view at the tail.
 Usage:
     adapt_font_header.py <fontgen-header.hpp> <final.hpp> \
         --namespace vesper::fonts::ui --view kUiFont
+    adapt_font_header.py <fontgen-header.hpp> assets/fonts/han16.cpp \
+        --namespace vesper::fonts --view kHan16 --implementation fonts/han16.hpp
+    clang-format -i assets/fonts/han16.cpp
 """
 
 import argparse
@@ -22,6 +25,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="raw header written by fontgen")
     parser.add_argument("output", help="adapted header path")
+    parser.add_argument(
+        "--implementation", metavar="HEADER",
+        help="emit a .cpp defining the font declared in HEADER",
+    )
     parser.add_argument(
         "--namespace",
         required=True,
@@ -49,14 +56,13 @@ def main():
     if bits_match is None or glyph_match is None:
         sys.exit("adapter: could not find the generated tables")
 
-    bits_lines = [
-        line.rstrip() + ("," if line.rstrip().endswith(",") else ",")
-        for line in bits_match.group(1).splitlines()
-    ]
-    # One row may pack several bytes onto one line when its glyph is wider
-    # than eight pixels, so the element count is the byte count, not the
-    # line count.
-    bits_count = len(re.findall(r"0x[0-9a-fA-F]{2}", bits_match.group(1)))
+    # Count bytes rather than lines: wide glyphs use multiple bytes per row.
+    values = re.findall(r"0x[0-9a-fA-F]{2}", bits_match.group(1))
+    bits_count = len(values)
+    bits_lines = bits_match.group(1).splitlines()
+    if args.implementation:
+        # Compact the large CJK table without the generator's per-row annotations.
+        bits_lines = [", ".join(values[i:i + 16]) + "," for i in range(0, bits_count, 16)]
 
     glyph_lines = []
     for line in glyph_match.group(1).splitlines():
@@ -82,12 +88,17 @@ def main():
         '#include "visor/draw/mono_font.hpp"',
         '#include <array>\n\n#include "visor/draw/mono_font.hpp"',
     )
-    text = text.replace(
-        f"namespace {source_namespace.group(1)} {{", f"namespace {args.namespace} {{"
-    )
+    namespace = f"namespace {args.namespace} {{"
+    view = "inline constexpr"
+    if args.implementation:
+        text = text.replace("#pragma once", f'#include "{args.implementation}"')
+        text = text.replace("inline constexpr", "constexpr")
+        namespace += "\nnamespace {"
+        view = "} // namespace\n\nconstinit const"
+    text = text.replace(source_namespace.group(0), namespace)
     text = text.replace(
         tail_namespace.group(0),
-        f"""inline constexpr visor::draw::MonoFont {args.view}{{
+        f"""{view} visor::draw::MonoFont {args.view}{{
     .line_height = kLineHeight,
     .glyphs = kGlyphs,
     .bits = kBits,

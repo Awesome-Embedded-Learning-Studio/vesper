@@ -17,6 +17,7 @@
 #include "visor/canvas/canvas.hpp"
 #include "visor/canvas/color.hpp"
 #include "visor/canvas/pixel_traits.hpp"
+#include "visor/draw/mono_font.hpp"
 #include "visor/ui/dirty_regions.hpp"
 #include "visor/ui/input_router.hpp"
 #include "visor/ui/run_loop.hpp"
@@ -48,10 +49,10 @@ using Strip = visor::canvas::Canvas<SizeI{.w = 480, .h = 64}>;
 struct Scene {
     FakeSessionHost host{480, 320};
     visor::ui::InputRouter input{};
-    visor::ui::DirtyRegions dirty{};
+    visor::ui::DirtyRegions dirty;
     Frame frame{};
     Strip strip{};
-    Desktop desktop{kScreenBounds, "VESPER", vesper::fonts::kDemoFont, visor::ui::kLightTheme};
+    Desktop desktop{kScreenBounds, visor::ui::kLightTheme};
     visor::ui::Label content{PointI{0, 0}, "HELLO", vesper::fonts::kDemoFont};
     WindowFrame win{RectI{.pos = PointI{40, 50}, .size = SizeI{.w = 160, .h = 120}}, "DEMO",
                     vesper::fonts::kDemoFont, kScreenBounds};
@@ -125,15 +126,10 @@ void run_window_frame_tests() {
     // same geometry, one pointer of difference -- so the unlit count inside
     // the band is the whole judgment.
     {
-        const visor::draw::MonoFont kHan{
-            .line_height = visor::assets::han16::kLineHeight,
-            .glyphs = visor::assets::han16::kGlyphs,
-            .bits = visor::assets::han16::kBits,
-        };
         const auto band_unlit = [](const visor::draw::MonoFont& title_font) {
             FakeSessionHost host{480, 320};
             Frame frame{};
-            Desktop desk{kScreenBounds, "VESPER", title_font, visor::ui::kLightTheme};
+            Desktop desk{kScreenBounds, visor::ui::kLightTheme};
             visor::ui::Label body{PointI{0, 0}, "HELLO", vesper::fonts::kDemoFont};
             WindowFrame win{RectI{.pos = PointI{40, 50}, .size = SizeI{.w = 160, .h = 120}},
                             "\xE7\xBB\x88", title_font, kScreenBounds};
@@ -152,9 +148,9 @@ void run_window_frame_tests() {
             }
             return unlit;
         };
-        visor::draw::MonoFont kWithHan = vesper::fonts::kDemoFont;
-        kWithHan.fallback = &kHan;
-        const int painted = band_unlit(kWithHan);
+        visor::draw::MonoFont with_han = vesper::fonts::kDemoFont;
+        with_han.fallback = &vesper::fonts::kHan16;
+        const int painted = band_unlit(with_han);
         const int alone = band_unlit(vesper::fonts::kDemoFont);
         VESPER_CHECK(painted > alone);
     }
@@ -170,11 +166,11 @@ void run_window_frame_tests() {
         const PointI old_content = s.content.bounds().pos;
         s.host.clear_regions();
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = PointI{80, 55}},
+            visor::host::PointerDown{.button = 1, .pos = PointI{80, 55}},
             visor::host::PointerMove{.pos = PointI{300, 200}}, // far outside: capture holds
             visor::host::PointerMove{.pos = PointI{100, 60}},
             visor::host::PointerMove{.pos = PointI{120, 70}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{120, 70}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{120, 70}},
         });
         VESPER_CHECK_EQ(s.pump(), 5);
 
@@ -200,12 +196,12 @@ void run_window_frame_tests() {
         Scene s;
         VESPER_CHECK(s.build());
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = PointI{100, 100}},
+            visor::host::PointerDown{.button = 1, .pos = PointI{100, 100}},
             visor::host::PointerMove{.pos = PointI{150, 120}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{150, 120}},
-            visor::host::PointerDown{.button = 0, .pos = PointI{10, 10}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{150, 120}},
+            visor::host::PointerDown{.button = 1, .pos = PointI{10, 10}},
             visor::host::PointerMove{.pos = PointI{60, 40}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{60, 40}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{60, 40}},
         });
         VESPER_CHECK_EQ(s.pump(), 6);
         VESPER_CHECK(
@@ -223,8 +219,8 @@ void run_window_frame_tests() {
                             close_rect.pos.y + (close_rect.size.h / 2)};
         s.host.clear_regions();
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = center},
-            visor::host::PointerUp{.button = 0, .pos = center},
+            visor::host::PointerDown{.button = 1, .pos = center},
+            visor::host::PointerUp{.button = 1, .pos = center},
         });
         VESPER_CHECK_EQ(s.pump(), 2);
         VESPER_CHECK(!s.win.visible());
@@ -235,8 +231,8 @@ void run_window_frame_tests() {
         // A hidden window takes no clicks: the same press lands on nothing
         // of the frame and stays closed.
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = center},
-            visor::host::PointerUp{.button = 0, .pos = center},
+            visor::host::PointerDown{.button = 1, .pos = center},
+            visor::host::PointerUp{.button = 1, .pos = center},
         });
         VESPER_CHECK_EQ(s.pump(), 2);
         VESPER_CHECK(!s.win.visible());
@@ -260,8 +256,8 @@ void run_window_frame_tests() {
         const PointI center{close_rect.pos.x + (close_rect.size.w / 2),
                             close_rect.pos.y + (close_rect.size.h / 2)};
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = center},
-            visor::host::PointerUp{.button = 0, .pos = center},
+            visor::host::PointerDown{.button = 1, .pos = center},
+            visor::host::PointerUp{.button = 1, .pos = center},
         });
         VESPER_CHECK_EQ(s.pump(), 2);
         VESPER_CHECK_EQ(answered, 1);
@@ -269,8 +265,8 @@ void run_window_frame_tests() {
 
         s.win.set_on_close(nullptr);
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = center},
-            visor::host::PointerUp{.button = 0, .pos = center},
+            visor::host::PointerDown{.button = 1, .pos = center},
+            visor::host::PointerUp{.button = 1, .pos = center},
         });
         VESPER_CHECK_EQ(s.pump(), 2);
         VESPER_CHECK_EQ(answered, 1);
@@ -286,9 +282,9 @@ void run_window_frame_tests() {
         const PointI center{close_rect.pos.x + (close_rect.size.w / 2),
                             close_rect.pos.y + (close_rect.size.h / 2)};
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = center},
+            visor::host::PointerDown{.button = 1, .pos = center},
             visor::host::PointerMove{.pos = PointI{60, 20}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{60, 20}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{60, 20}},
         });
         VESPER_CHECK_EQ(s.pump(), 3);
         VESPER_CHECK(s.win.visible());
@@ -306,18 +302,18 @@ void run_window_frame_tests() {
         const PointI old_content = s.content.bounds().pos;
         s.host.clear_regions();
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = PointI{80, 55}},
+            visor::host::PointerDown{.button = 1, .pos = PointI{80, 55}},
             visor::host::PointerMove{.pos = PointI{-1000, -1000}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{-1000, -1000}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{-1000, -1000}},
         });
         VESPER_CHECK_EQ(s.pump(), 3);
         VESPER_CHECK((s.win.bounds().pos == PointI{0, 0}));
         VESPER_CHECK((s.content.bounds().pos == PointI{old_content.x - 40, old_content.y - 50}));
         s.host.clear_regions();
         s.feed({
-            visor::host::PointerDown{.button = 0, .pos = PointI{10, 5}},
+            visor::host::PointerDown{.button = 1, .pos = PointI{10, 5}},
             visor::host::PointerMove{.pos = PointI{2000, 2000}},
-            visor::host::PointerUp{.button = 0, .pos = PointI{2000, 2000}},
+            visor::host::PointerUp{.button = 1, .pos = PointI{2000, 2000}},
         });
         VESPER_CHECK_EQ(s.pump(), 3);
         VESPER_CHECK((s.win.bounds().pos == PointI{kScreen.w - 160, kScreen.h - 120}));

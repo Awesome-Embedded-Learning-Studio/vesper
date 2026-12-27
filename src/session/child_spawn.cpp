@@ -1,5 +1,6 @@
 #include "session/child_spawn.hpp"
 
+#include "host/operations.hpp"
 #include "visor/bindings/host.hpp"
 #include "visor/bindings/spawn.hpp"
 
@@ -54,7 +55,7 @@ std::optional<ChildChannel> spawn_child(const visor::host::HostTable& birth, con
         .gifts = gifts,
         .close_other_fds = false,
     };
-    const int child = birth.spawn_child(request);
+    const int child = host::spawn_child(birth, request);
     ::close(pair[1]); // the child holds its own duplicate now
     if (child < 0) {
         ::close(pair[0]);

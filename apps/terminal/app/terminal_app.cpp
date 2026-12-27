@@ -11,13 +11,13 @@
 // The program's exit is the window's goodbye: the farewell line lands, the
 // last commit flushes, and the process leaves -- no window outliving its pty.
 #include <poll.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
 #include <wayland-util.h>
 
+#include "base/shared_memory.hpp"
 #include "xdg-shell-client-protocol.h"
 
 // wayland's C headers name their own shapes; the same exemption wl_block and
@@ -26,8 +26,8 @@
 
 #include "fonts/han16.hpp"
 #include "fonts/term_font.hpp"
-#include "host/keymap.hpp"
 #include "host/pty.hpp"
+#include "input/keymap.hpp"
 #include "ui/pty_source/pty_source.hpp"
 #include "ui/terminal/terminal.hpp"
 
@@ -57,15 +57,6 @@ namespace {
 // The classic grid every terminal program assumes before it learns better.
 constexpr int kCols = 80;
 constexpr int kRows = 24;
-
-// The terminal's CJK companion: a MonoFont view over the generated han16
-// header, consulted when the ASCII font has no glyph. Its 16px glyphs span
-// two cells of the 8px grid; the grid's own metrics stay the ASCII font's.
-const visor::draw::MonoFont kWideFont{
-    .line_height = visor::assets::han16::kLineHeight,
-    .glyphs = visor::assets::han16::kGlyphs,
-    .bits = visor::assets::han16::kBits,
-};
 
 // The cell is the font's own measure, the same walk the grid's constructor
 // takes: the widest advance and the line height, folded to compile time so
@@ -112,6 +103,37 @@ constexpr visor::ui::Theme kTheme{
 /// The client's whole state: the bound globals, the surface with its xdg
 /// role, the two-buffer pool and the words the keyboard fold feeds.
 struct Guest {
+    Guest() = default;
+    Guest(const Guest&) = delete;
+    Guest& operator=(const Guest&) = delete;
+
+    // Disconnect does not free client-owned proxies. Drop them locally even
+    // if the compositor has gone away or startup failed partway through.
+    ~Guest() {
+        const auto drop = [](auto* object) {
+            if (object != nullptr) {
+                wl_proxy_destroy(reinterpret_cast<wl_proxy*>(object));
+            }
+        };
+        drop(beat);
+        drop(toplevel);
+        drop(role_surface);
+        drop(surface);
+        for (auto* buffer : buffers) {
+            drop(buffer);
+        }
+        drop(keyboard);
+        drop(seat);
+        drop(wm_base);
+        drop(shm);
+        drop(compositor);
+        if (display != nullptr) {
+            wl_display_disconnect(display);
+        }
+    }
+
+    wl_display* display = nullptr;
+    wl_callback* beat = nullptr;
     wl_compositor* compositor = nullptr;
     wl_shm* shm = nullptr;
     xdg_wm_base* wm_base = nullptr;
@@ -121,7 +143,7 @@ struct Guest {
     xdg_surface* role_surface = nullptr;
     xdg_toplevel* toplevel = nullptr;
     std::array<wl_buffer*, 2> buffers{};
-    std::uint32_t* words = nullptr;
+    vesper::base::SharedMemory memory;
     std::array<bool, 2> released{true, true};
     int active = 0;
     bool configured = false;
@@ -134,7 +156,6 @@ struct Guest {
     int face_h = kHeight;
     int pending_w = 0;
     int pending_h = 0;
-    std::size_t pool_bytes = 0;
     vesper::desktop::Terminal* term = nullptr;
 };
 
@@ -150,8 +171,7 @@ void registry_global(void* data, wl_registry* registry, std::uint32_t name, cons
         guest->wm_base =
             static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
     } else if (std::strcmp(interface, "wl_seat") == 0) {
-        // v5 is the seat the desk speaks: grouping pointers and the
-        // high-resolution wheel words, neither of which this guest reads.
+        // Only the keyboard is needed, up to the version the desk offers.
         const std::uint32_t bound = std::min(version, 5U);
         guest->seat =
             static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, bound));
@@ -206,9 +226,10 @@ const xdg_toplevel_listener kToplevel = {
     .wm_capabilities = nullptr,  // what the desk allows; the guest takes it
 };
 
-void frame_done(void* /*data*/, wl_callback* callback, std::uint32_t /*callback_data*/) noexcept {
+void frame_done(void* data, wl_callback* callback, std::uint32_t /*callback_data*/) noexcept {
     // The beat's receipt: the proxy's one job is done. A paint that waited
     // on a buffer release retries on the loop's next round, not here.
+    static_cast<Guest*>(data)->beat = nullptr;
     wl_callback_destroy(callback);
 }
 
@@ -216,7 +237,8 @@ const wl_callback_listener kFrame = {
     .done = frame_done,
 };
 
-void buffer_release(void* data, wl_buffer* buffer) noexcept {
+// The listener signature requires a non-const buffer.
+void buffer_release(void* data, wl_buffer* buffer) noexcept { // NOLINT(misc-const-correctness)
     auto* guest = static_cast<Guest*>(data);
     for (std::size_t i = 0; i < guest->buffers.size(); ++i) {
         if (guest->buffers[i] == buffer) {
@@ -243,9 +265,10 @@ void keyboard_enter(void* /*data*/, wl_keyboard* /*keyboard*/, std::uint32_t /*s
 void keyboard_leave(void* /*data*/, wl_keyboard* /*keyboard*/, std::uint32_t /*serial*/,
                     wl_surface* /*surface*/) noexcept {}
 
+// NOLINTNEXTLINE(misc-const-correctness) -- wl_keyboard_listener requires void*.
 void keyboard_key(void* data, wl_keyboard* /*keyboard*/, std::uint32_t /*serial*/,
                   std::uint32_t /*time*/, std::uint32_t key, std::uint32_t state) noexcept {
-    auto* guest = static_cast<Guest*>(data);
+    const auto* guest = static_cast<const Guest*>(data);
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED || guest->term == nullptr) {
         return;
     }
@@ -267,7 +290,7 @@ void keyboard_key(void* data, wl_keyboard* /*keyboard*/, std::uint32_t /*serial*
             code = visor::host::kKeyRight;
             break;
         default:
-            code = vesper::host::text_code_for(static_cast<std::uint16_t>(key), guest->shift);
+            code = vesper::input::text_code_for(static_cast<std::uint16_t>(key), guest->shift);
             break;
     }
     guest->term->on_key_down(code, visor::host::Modifiers{.ctrl = guest->ctrl});
@@ -330,35 +353,31 @@ bool make_pool(Guest& guest) noexcept {
             buffer = nullptr;
         }
     }
-    if (guest.words != nullptr) {
-        ::munmap(guest.words, guest.pool_bytes);
-        guest.words = nullptr;
-    }
     const std::size_t plane = plane_words(guest);
     const std::size_t bytes = plane * 4U * 2U;
-    const int fd = ::memfd_create("vesper-terminal", 0);
-    if (fd < 0 || ::ftruncate(fd, static_cast<off_t>(bytes)) != 0) {
+    const int fd = guest.memory.create("vesper-terminal", bytes);
+    if (fd < 0) {
         return false;
     }
-    void* map = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (map == MAP_FAILED) {
-        ::close(fd);
-        return false;
-    }
-    guest.words = static_cast<std::uint32_t*>(map);
-    guest.pool_bytes = bytes;
     wl_shm_pool* pool = wl_shm_create_pool(guest.shm, fd, static_cast<std::int32_t>(bytes));
     ::close(fd);
+    if (pool == nullptr) {
+        return false;
+    }
     for (int i = 0; i < 2; ++i) {
         const auto offset = static_cast<std::int32_t>(static_cast<std::size_t>(i) * plane * 4U);
         guest.buffers[i] = wl_shm_pool_create_buffer(pool, offset, guest.face_w, guest.face_h,
                                                      guest.face_w * 4, WL_SHM_FORMAT_XRGB8888);
+        if (guest.buffers[i] == nullptr) {
+            wl_shm_pool_destroy(pool);
+            return false;
+        }
         wl_buffer_add_listener(guest.buffers[i], &kBuffer, &guest);
     }
     wl_shm_pool_destroy(pool);
     guest.released = {true, true};
     guest.active = 0;
-    return guest.buffers[0] != nullptr && guest.buffers[1] != nullptr;
+    return true;
 }
 
 /// Re-cuts the screen side for the desk's resize ask (W2): the want snaps
@@ -366,7 +385,7 @@ bool make_pool(Guest& guest) noexcept {
 /// are rebuilt for the new shape. The history is left behind -- the
 /// program behind the screen redraws its own lines once the pty's new size
 /// reaches it as SIGWINCH.
-void rebuild(Guest& guest, std::optional<vesper::desktop::Terminal>& term,
+bool rebuild(Guest& guest, std::optional<vesper::desktop::Terminal>& term,
              std::optional<vesper::desktop::PtySource>& source,
              vesper::host::PtySession& session) noexcept {
     const int cols = std::max(guest.pending_w / kCellW, 1);
@@ -377,22 +396,20 @@ void rebuild(Guest& guest, std::optional<vesper::desktop::Terminal>& term,
     guest.pending_h = 0;
     source.reset();
     term.reset();
-    term.emplace(
-        visor::base::RectI{.pos = visor::base::PointI{0, 0},
-                           .size = visor::base::SizeI{.w = guest.face_w, .h = guest.face_h}},
-        vesper::fonts::term_font::kTermFont, &kWideFont);
+    const visor::base::RectI face{.pos = {}, .size = {.w = guest.face_w, .h = guest.face_h}};
+    term.emplace(face, vesper::fonts::term_font::kTermFont, &vesper::fonts::kHan16);
     static_cast<void>(session.set_winsize(cols, rows));
     source.emplace(*term, session);
     term->set_source(&*source);
     guest.term = &*term;
-    static_cast<void>(make_pool(guest));
+    return make_pool(guest);
 }
 
 /// One frame: the grid into the canvas, the canvas into a buffer the desk
 /// has released, and the commit that hands it over. False when the desk
 /// still holds both buffers -- the release word (or the next pty byte)
 /// retries on a later round.
-bool paint(Guest& guest, Screen& screen, vesper::desktop::Terminal& term) noexcept {
+bool paint(Guest& guest, Screen& screen, const vesper::desktop::Terminal& term) noexcept {
     int next = -1;
     if (guest.released[1 - guest.active]) {
         next = 1 - guest.active;
@@ -407,25 +424,27 @@ bool paint(Guest& guest, Screen& screen, vesper::desktop::Terminal& term) noexce
         // The face is a window of the maximum canvas: the grid paints in
         // scene coordinates either way, and the window keeps the copy
         // honest at the face's own shape.
-        const visor::ui::CanvasPainter<Screen> painter{
-            screen,
-            visor::base::RectI{.pos = visor::base::PointI{0, 0},
-                               .size = visor::base::SizeI{.w = guest.face_w, .h = guest.face_h}},
-            kTheme};
+        const visor::base::RectI face{.pos = {}, .size = {.w = guest.face_w, .h = guest.face_h}};
+        const visor::ui::CanvasPainter<Screen> painter{screen, face, kTheme};
         term.draw(painter);
     }
     // Row by row: the canvas stores the maximum width, the face's plane
     // only its own.
     for (int row = 0; row < guest.face_h; ++row) {
-        std::memcpy(guest.words + (static_cast<std::size_t>(next) * plane_words(guest)) +
+        std::memcpy(static_cast<std::uint32_t*>(guest.memory.data()) +
+                        (static_cast<std::size_t>(next) * plane_words(guest)) +
                         (static_cast<std::size_t>(row) * guest.face_w),
                     screen.pixels().data() + (static_cast<std::size_t>(row) * Screen::kStrideBytes),
                     static_cast<std::size_t>(guest.face_w) * 4U);
     }
     wl_surface_attach(guest.surface, guest.buffers[next], 0, 0);
     wl_surface_damage(guest.surface, 0, 0, guest.face_w, guest.face_h);
-    wl_callback* beat = wl_surface_frame(guest.surface);
-    wl_callback_add_listener(beat, &kFrame, &guest);
+    if (guest.beat == nullptr) {
+        guest.beat = wl_surface_frame(guest.surface);
+        if (guest.beat != nullptr) {
+            wl_callback_add_listener(guest.beat, &kFrame, &guest);
+        }
+    }
     wl_surface_commit(guest.surface);
     guest.released[next] = false;
     return true;
@@ -447,7 +466,8 @@ int main(int argc, char* argv[]) { // NOLINT(misc-const-correctness)
     }
 
     Guest guest;
-    wl_display* display = wl_display_connect(nullptr);
+    guest.display = wl_display_connect(nullptr);
+    wl_display* display = guest.display;
     if (display == nullptr) {
         std::println(stderr, "vesper-terminal: no display (set WAYLAND_DISPLAY to the desk's "
                              "socket, or let the desk spawn this program)");
@@ -482,7 +502,7 @@ int main(int argc, char* argv[]) { // NOLINT(misc-const-correctness)
     }
     // The line editor behind the screen redraws against the grid's own
     // cell count, never a guessed default.
-    term.emplace(kScreenBounds, vesper::fonts::term_font::kTermFont, &kWideFont);
+    term.emplace(kScreenBounds, vesper::fonts::term_font::kTermFont, &vesper::fonts::kHan16);
     static_cast<void>(session->set_winsize(term->cols(), term->rows()));
     source.emplace(*term, *session);
     term->set_source(&*source);
@@ -506,6 +526,9 @@ int main(int argc, char* argv[]) { // NOLINT(misc-const-correctness)
     static_cast<void>(wl_display_flush(display));
     while (!guest.configured && wl_display_dispatch(display) >= 0) {
     }
+    if (!guest.configured) {
+        return 1;
+    }
 
     // The loop: the desk's words and the program's bytes are two fds, the
     // poll sleeps until either speaks, and a frame rides only on change.
@@ -517,21 +540,28 @@ int main(int argc, char* argv[]) { // NOLINT(misc-const-correctness)
         waiters[1].fd = session->master_fd();
         waiters[1].events = POLLIN;
         static_cast<void>(::poll(waiters.data(), static_cast<nfds_t>(waiters.size()), 100));
-        if ((waiters[0].revents & POLLIN) != 0 && wl_display_dispatch(display) < 0) {
+        const auto ready = [](const pollfd& waiter) {
+            constexpr unsigned events = POLLIN | POLLERR | POLLHUP;
+            return (static_cast<unsigned>(waiter.revents) & events) != 0;
+        };
+        if (ready(waiters[0]) && wl_display_dispatch(display) < 0) {
             break; // the desk is gone; there is nothing left to render to
         }
         // A standing resize ask is answered here, after its ack left with
         // the dispatch above: the rebuild lands, and the empty new grid
         // owes its first frame like a birth.
         if (guest.pending_w != 0) {
-            rebuild(guest, term, source, *session);
+            if (!rebuild(guest, term, source, *session)) {
+                std::println(stderr, "vesper-terminal: cannot resize the shared buffer pool");
+                return 1;
+            }
             dirty = true;
         }
         // The master's error and hangup words count as speech too: a pty
         // whose child left polls POLLERR without POLLIN, and the read that
         // flips child_gone() lives in the pump. Without this the loop
         // spins on an always-ready fd that never says POLLIN again.
-        if ((waiters[1].revents & (POLLIN | POLLERR | POLLHUP)) != 0 && source->pump(0)) {
+        if (ready(waiters[1]) && source->pump(0)) {
             dirty = true;
         }
         static_cast<void>(wl_display_flush(display));
@@ -548,7 +578,6 @@ int main(int argc, char* argv[]) { // NOLINT(misc-const-correctness)
             dirty = false;
         }
     }
-    wl_display_disconnect(display);
     // The pty's destructor hangs the line up (SIGHUP to whatever remains of
     // the program) and reaps it, so no child outlives its window either.
     return 0;

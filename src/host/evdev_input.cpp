@@ -13,7 +13,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-#include "host/keymap.hpp"
+#include "input/keymap.hpp"
 #include "visor/base/geometry/point.hpp"
 #include "visor/base/geometry/size.hpp"
 #include "visor/bindings/evdev/event_wire.hpp"
@@ -21,6 +21,15 @@
 #include "visor/bindings/events/pointer_words.hpp"
 
 namespace vesper::host {
+
+bool EvdevInput::ready() const noexcept {
+    return fd_ >= 0;
+}
+
+int EvdevInput::fd() const noexcept {
+    return fd_;
+}
+
 namespace {
 
 // Event types and codes this layer reads beyond visor's vocabulary. The
@@ -102,7 +111,7 @@ EvdevTranslator::translate(const visor::host::evdev::WireEvent& word) noexcept {
     if (const auto* move = std::get_if<visor::host::PointerMove>(&*event)) {
         pointer_ = move->pos;
     }
-    return fold_text(*event);
+    return input::fold_text(*event);
 }
 
 void EvdevTranslator::reset() noexcept {

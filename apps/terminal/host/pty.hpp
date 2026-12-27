@@ -55,7 +55,7 @@ class PtySession {
     int read_master(std::uint8_t* buffer, int capacity) noexcept;
 
     /// The master's descriptor, for the caller's poll().
-    [[nodiscard]] int master_fd() const noexcept { return master_; }
+    [[nodiscard]] int master_fd() const noexcept;
 
     /// Tells the child how wide and tall its terminal is, in cells. Without
     /// this a line editor guesses a default width and redraws its line
@@ -66,7 +66,7 @@ class PtySession {
     [[nodiscard]] bool set_winsize(int cols, int rows) const noexcept;
 
     /// Whether the child side has reported itself gone.
-    [[nodiscard]] bool child_gone() const noexcept { return gone_; }
+    [[nodiscard]] bool child_gone() const noexcept;
 
   private:
     PtySession(int master, int pid) noexcept;

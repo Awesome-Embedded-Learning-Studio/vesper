@@ -1,44 +1,65 @@
-# The visor borrow: compile the submodule's sources straight from
-# third_party/visor. Nothing inside that tree is modified or copied.
-# add_subdirectory is not an option on purpose -- visor's own CMakeLists
-# resolves its include path against CMAKE_SOURCE_DIR and requires X11
-# unconditionally, both of which only hold while visor is the root project.
+# The default is the recorded submodule. An external checkout can be tested
+# with -DVISOR_ROOT=/path/to/visor without moving the pin or copying sources.
 #
 # Upstream: https://github.com/Awesome-Embedded-Learning-Studio/visor
 # The pin lives in this repo's history as the submodule gitlink; moving it is
 # a commit, and both sides' acceptance rerun before it moves.
 
-set(VISOR_ROOT "${CMAKE_SOURCE_DIR}/third_party/visor")
+set(VISOR_ROOT "${CMAKE_SOURCE_DIR}/third_party/visor" CACHE PATH "Visor source checkout")
 if(NOT EXISTS "${VISOR_ROOT}/include/visor/bindings/host.hpp")
     message(FATAL_ERROR
-        "third_party/visor is empty. Run: git submodule update --init")
+        "No Visor checkout at '${VISOR_ROOT}'. Set VISOR_ROOT or run git submodule update --init third_party/visor")
 endif()
 
-add_library(visor.core INTERFACE)
-target_include_directories(visor.core INTERFACE ${VISOR_ROOT}/include)
+if(EXISTS "${VISOR_ROOT}/config/profiles/core-only.toml")
+    # Newer Visor builds select mutually exclusive font and allocation backends.
+    # Let the upstream profile select those sources and their dependencies.
+    # Vesper still chooses the display hosts below, including display-free builds.
+    block()
+        set(VISOR_PROFILE core-only)
+        set(VISOR_LOCAL_CONFIG OFF)
+        add_subdirectory("${VISOR_ROOT}" "${CMAKE_BINARY_DIR}/visor" EXCLUDE_FROM_ALL)
+    endblock()
+    target_link_libraries(visor.host PUBLIC visor.host.evdev visor.host.cinux)
+    target_compile_definitions(visor.core INTERFACE VESPER_VISOR_HOST_FUNCTIONS=1)
+    # New Visor groups UI headers by subsystem. Keep the pinned include names
+    # in one build-only compatibility directory, not in every consumer.
+    if(EXISTS "${VISOR_ROOT}/include/visor/ui/painter/painter.hpp")
+        set(_compat "${CMAKE_BINARY_DIR}/visor-compat")
+        foreach(header IN ITEMS painter/painter painter/canvas_painter painter/clipped_painter
+                runtime/application runtime/dirty_regions runtime/input_router runtime/run_loop
+                style/theme style/control_style shapes/shapes shapes/rounded shapes/stroke
+                font/text widgets/popup_layer/popup_layer)
+            get_filename_component(name "${header}" NAME)
+            file(GENERATE OUTPUT "${_compat}/visor/ui/${name}.hpp"
+                 CONTENT "#pragma once\n#include \"visor/ui/${header}.hpp\" // IWYU pragma: export\n")
+        endforeach()
+        target_include_directories(visor.core INTERFACE "${_compat}")
+    endif()
+    # The free host functions predate the separate non-primary pointer hooks.
+    set(_visor_widget "${VISOR_ROOT}/include/visor/ui/widgets/widget.hpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_visor_widget}")
+    file(STRINGS "${_visor_widget}" _visor_aux_input REGEX "virtual void on_aux_pointer_down\\(")
+    if(_visor_aux_input)
+        target_compile_definitions(visor.core INTERFACE VESPER_VISOR_AUX_INPUT=1)
+    endif()
+else()
+    # The pinned revision uses CMAKE_SOURCE_DIR for its own headers and
+    # requires both display hosts. Build its sources directly instead.
+    add_library(visor.core INTERFACE)
+    target_include_directories(visor.core INTERFACE "${VISOR_ROOT}/include")
+    file(GLOB_RECURSE VESPER_VISOR_UI_SOURCES CONFIGURE_DEPENDS "${VISOR_ROOT}/src/ui/*.cpp")
+    add_library(visor.ui STATIC ${VESPER_VISOR_UI_SOURCES})
+    target_link_libraries(visor.ui PUBLIC visor.core)
 
-# The glob follows the live tree so a new visor source file joins the build by
-# itself; visor runs its own checks in its own repo.
-file(GLOB_RECURSE VESPER_VISOR_UI_SOURCES CONFIGURE_DEPENDS ${VISOR_ROOT}/src/ui/*.cpp)
-add_library(visor.ui STATIC ${VESPER_VISOR_UI_SOURCES})
-target_link_libraries(visor.ui PUBLIC visor.core)
-
-# The host library carries the two pure bindings beside the table itself:
-# the evdev word translator (keys, buttons, relative axes) and the cinux
-# frame expansion (mono bits into XRGB8888 words). Both are plain logic
-# with no system dependency, so they ride the core host target; the X11
-# binding stays separate below because it links a real library.
-add_library(visor.host STATIC
-    ${VISOR_ROOT}/src/bindings/host.cpp
-    ${VISOR_ROOT}/src/bindings/evdev/event_wire.cpp
-    ${VISOR_ROOT}/src/bindings/cinux/frame_expand.cpp)
-target_link_libraries(visor.host PUBLIC visor.core)
-
-# The fourth slot's POSIX filling from the same tree: the desks that birth
-# real programs (the X bridge, the private-channel children) wire it into
-# their tables themselves, so it stays a library rather than an opinion.
-add_library(visor.host.posix STATIC ${VISOR_ROOT}/src/bindings/posix/spawn.cpp)
-target_link_libraries(visor.host.posix PUBLIC visor.core)
+    add_library(visor.host STATIC
+        ${VISOR_ROOT}/src/bindings/host.cpp
+        ${VISOR_ROOT}/src/bindings/evdev/event_wire.cpp
+        ${VISOR_ROOT}/src/bindings/cinux/frame_expand.cpp)
+    target_link_libraries(visor.host PUBLIC visor.core)
+    add_library(visor.host.posix STATIC ${VISOR_ROOT}/src/bindings/posix/spawn.cpp)
+    target_link_libraries(visor.host.posix PUBLIC visor.core)
+endif()
 
 # The eyeball lane: an X11 window running the same scene the judgments render.
 # It exists to be looked at, so it is skipped without X11 and carries no test.

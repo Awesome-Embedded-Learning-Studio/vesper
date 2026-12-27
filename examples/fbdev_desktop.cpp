@@ -9,14 +9,19 @@
 // run the loop -- the table filled is visor's, not the old repo's ABI. The guest's /init finds both
 // by name; a run ends by SIGTERM from the surrounding `timeout`, there is no close button a bare
 // framebuffer could own.
+#include "compositor/output/host_output.hpp"
+#include "compositor/render/software/software_renderer.hpp"
 #include "fonts/han16.hpp"
 #include "fonts/term_font.hpp"
 #include "fonts/title_font.hpp"
 #include "fonts/ui_font.hpp"
 #include "host/evdev_input.hpp"
 #include "host/fbdev_device.hpp"
+#include "host/operations.hpp"
 #include "host/pty.hpp"
 #include "icons/desktop_icons.hpp"
+#include "runtime/desktop_frame.hpp"
+#include "shell/panel.hpp"
 #include "ui/desktop/desktop.hpp"
 #include "ui/icon/icon.hpp"
 #include "ui/pty_source/pty_source.hpp"
@@ -33,15 +38,10 @@
 #include "visor/bindings/events/key_words.hpp"
 #include "visor/bindings/events/pointer_words.hpp"
 #include "visor/bindings/host.hpp"
-#include "visor/canvas/canvas.hpp"
 #include "visor/canvas/color.hpp"
-#include "visor/canvas/pixel_traits.hpp"
 #include "visor/draw/mono_font.hpp"
-#include "visor/ui/canvas_painter.hpp"
 #include "visor/ui/dirty_regions.hpp"
-#include "visor/ui/input_router.hpp"
 #include "visor/ui/painter.hpp"
-#include "visor/ui/run_loop.hpp"
 #include "visor/ui/text.hpp"
 #include "visor/ui/theme.hpp"
 #include "visor/ui/widgets/label/label.hpp"
@@ -76,7 +76,7 @@ using visor::draw::measure_text;
 
 // Raster storage is a strip; desktop geometry comes from the framebuffer.
 constexpr SizeI kRaster{.w = 4096, .h = 16};
-using Frame = visor::canvas::Canvas<kRaster, visor::canvas::Xrgb8888Traits>;
+using Frame = vesper::compositor::SoftwareCanvas<kRaster>;
 
 /// An overlay outside the desktop tree, so the pointer never intercepts hits.
 class SoftwarePointer final : public visor::ui::Widget {
@@ -100,7 +100,8 @@ class SoftwarePointer final : public visor::ui::Widget {
             for (const char pixel : line) {
                 if (pixel != ' ') {
                     painter.plot(PointI{origin.x + column, origin.y + row},
-                                 visor::canvas::Ink{pixel == '#' ? 0x000000U : 0xFFFFFFU});
+                                 pixel == '#' ? visor::canvas::Ink::black()
+                                              : visor::canvas::Ink::white());
                 }
                 ++column;
             }
@@ -207,7 +208,6 @@ struct FbdevSession {
     vesper::host::FbdevDevice fb;
     SoftwarePointer cursor;
     Terminal* terminal = nullptr;
-    Frame* frame = nullptr;
     bool trace = false;
     unsigned long loops = 0;
 };
@@ -245,8 +245,6 @@ void trace_event(const FbdevSession& session, const visor::host::Event& event) n
 
 void fbdev_flush(void* context, const visor::host::FlushRegion& region) noexcept {
     auto* const session = static_cast<FbdevSession*>(context);
-    const visor::ui::CanvasPainter<Frame> painter{*session->frame, region.rect, desk_theme};
-    session->cursor.draw(painter);
     session->fb.blit(region.rect, region.pixels, region.stride_bytes);
 }
 
@@ -312,27 +310,23 @@ int main(int argc, const char* const* argv) {
     // glyphs, consulted through MonoFont's fallback chain so titles, icon
     // captions, panel text and the terminal all get one mechanism. The
     // grid and bar metrics stay the Latin fonts'.
-    const visor::draw::MonoFont kWideFont{
-        .line_height = visor::assets::han16::kLineHeight,
-        .glyphs = visor::assets::han16::kGlyphs,
-        .bits = visor::assets::han16::kBits,
-    };
-    const auto with_han = [&kWideFont](const visor::draw::MonoFont& base) {
+    const auto with_han = [](const visor::draw::MonoFont& base) {
         visor::draw::MonoFont font = base;
-        font.fallback = &kWideFont;
+        font.fallback = &vesper::fonts::kHan16;
         return font;
     };
-    const visor::draw::MonoFont kTitleFont = with_han(vesper::fonts::title::kTitleFont);
-    const visor::draw::MonoFont kUiFont = with_han(vesper::fonts::ui::kUiFont);
+    const visor::draw::MonoFont title_font = with_han(vesper::fonts::title::kTitleFont);
+    const visor::draw::MonoFont ui_font = with_han(vesper::fonts::ui::kUiFont);
 
-    Desktop desktop{screen_bounds, "VESPER", kTitleFont, desk_theme};
-    const SizeI tag_size = measure_text(kUiFont, "MONO 1", 1);
+    Desktop desktop{screen_bounds, desk_theme};
+    vesper::shell::Panel panel{screen_bounds, "VESPER", title_font};
+    const SizeI tag_size = measure_text(ui_font, "MONO 1", 1);
     const PointI tag_origin{
         screen.w - style::kContentPadding - tag_size.w,
         screen.h - style::kPanelHeight +
-            ((style::kPanelHeight - static_cast<int>(kUiFont.line_height)) / 2),
+            ((style::kPanelHeight - static_cast<int>(ui_font.line_height)) / 2),
     };
-    visor::ui::Label tag{tag_origin, "MONO 1", kUiFont, ColorRole::Background};
+    visor::ui::Label tag{tag_origin, "MONO 1", ui_font, ColorRole::Background};
 
     const RectI welcome_slot{
         .pos = PointI{16, 16},
@@ -368,18 +362,19 @@ int main(int argc, const char* const* argv) {
         };
         return layers;
     }();
-    Icon welcome_icon{welcome_slot, welcome_layers, "WELCOME", kUiFont};
-    Icon term_icon{term_slot, term_layers, "TERMINAL", kUiFont};
+    Icon welcome_icon{welcome_slot, welcome_layers, "WELCOME", ui_font};
+    Icon term_icon{term_slot, term_layers, "TERMINAL", ui_font};
 
     WelcomePanel welcome{RectI{.pos = PointI{180, 70}, .size = SizeI{.w = 230, .h = 100}},
-                         kTitleFont, kUiFont};
+                         title_font, ui_font};
     WindowFrame welcome_win{RectI{.pos = PointI{160, 50}, .size = SizeI{.w = 270, .h = 130}},
-                            "About", kTitleFont, work_area};
+                            "About", title_font, work_area};
     Opener welcome_opener{.win = &welcome_win};
 
     WindowFrame term_win{RectI{.pos = PointI{20, 40}, .size = SizeI{.w = 600, .h = 400}},
-                         "Terminal", kTitleFont, work_area};
-    Terminal term{term_win.content_area(), vesper::fonts::term_font::kTermFont, &kWideFont};
+                         "Terminal", title_font, work_area};
+    Terminal term{term_win.content_area(), vesper::fonts::term_font::kTermFont,
+                  &vesper::fonts::kHan16};
     session.terminal = &term;
     // The program behind the screen: a plain POSIX shell on a pty. busybox
     // ash is the initramfs citizen; /bin/sh is the same citizen on a dev
@@ -412,33 +407,34 @@ int main(int argc, const char* const* argv) {
     welcome_icon.set_on_select(&select_icon, &selection);
     term_icon.set_on_select(&select_icon, &selection);
 
-    if (!desktop.add_child(&tag) || !desktop.add_child(&welcome_icon) ||
-        !desktop.add_child(&term_icon) || !welcome_win.initialize() ||
-        !welcome_win.set_content(&welcome) || !desktop.add_child(&welcome_win) ||
-        !term_win.initialize() || !term_win.set_content(&term) || !desktop.add_child(&term_win)) {
+    if (!desktop.add_child(&panel) || !desktop.add_child(&tag) ||
+        !desktop.add_child(&welcome_icon) || !desktop.add_child(&term_icon) ||
+        !welcome_win.initialize() || !welcome_win.set_content(&welcome) ||
+        !desktop.add_child(&welcome_win) || !term_win.initialize() ||
+        !term_win.set_content(&term) || !desktop.add_child(&term_win)) {
         std::println(stderr, "vesper-fbdev: the desktop's child table is full");
         return 1;
     }
     welcome_win.close();
     term_win.close();
 
-    visor::ui::InputRouter input;
     visor::ui::DirtyRegions dirty;
-    desktop.set_dirty_sink(&dirty);
-    session.cursor.set_dirty_sink(&dirty);
-    dirty.push(screen_bounds);
 
     const visor::host::HostTable table{
         .flush = &fbdev_flush,
         .poll_event = &fbdev_poll_event,
         .clock_ms = &fbdev_clock_ms,
         .context = &session,
+        .info = {.screen = screen, .format = visor::host::PixelFormat::XRGB8888},
     };
 
     std::println("vesper-fbdev: running; /init's timeout or Ctrl-C ends the run");
     static_cast<void>(std::fflush(stdout));
     Frame frame;
-    session.frame = &frame;
+    vesper::compositor::HostOutput output{table};
+    vesper::compositor::SoftwareRenderer renderer{frame};
+    vesper::runtime::DesktopFrame frames{desktop, dirty, renderer, output};
+    frames.set_overlay(session.cursor);
     const char* trace = std::getenv("VESPER_FBDEV_TRACE");
     session.trace = trace != nullptr && std::strcmp(trace, "1") == 0;
     for (;;) {
@@ -456,8 +452,10 @@ int main(int argc, const char* const* argv) {
                 {.fd = shell_alive ? sh_session->master_fd() : -1, .events = POLLIN, .revents = 0},
             },
         };
-        const int woke = ::poll(waiters.data(), static_cast<nfds_t>(waiters.size()), 15);
-        const int consumed = visor::ui::run_dirty(table, desktop, input, frame, screen, dirty);
+        const int delay = frames.wait_ms(vesper::host::now_ms(table));
+        const int woke =
+            ::poll(waiters.data(), static_cast<nfds_t>(waiters.size()), delay < 0 ? 15 : delay);
+        const int consumed = frames.dispatch_input(table);
         if (session.trace && (woke != 0 || consumed != 0)) {
             std::println("trace[{}] poll={} used={} kbd={} ptr={} pty={}", session.loops, woke,
                          consumed, waiters[0].revents, waiters[1].revents, waiters[2].revents);
@@ -469,5 +467,6 @@ int main(int argc, const char* const* argv) {
         if (shell_alive && (static_cast<unsigned>(waiters[2].revents) & wake_mask) != 0) {
             static_cast<void>(term_source.pump(0));
         }
+        static_cast<void>(frames.present(vesper::host::now_ms(table)));
     }
 }

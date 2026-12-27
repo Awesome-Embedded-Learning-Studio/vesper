@@ -1,10 +1,7 @@
 # The terminal lane (the roadmap's T series): the terminal as its own program,
 # out of the desk's library. The static library keeps the pieces any terminal
-# host needs -- the grid, the pty pump, the fork and the text fold -- linking
-# only visor, so a terminal binary drags neither the compositor server nor the
-# private session channel into its link.
+# host needs. Only the shared keymap and Visor are needed by the client.
 add_library(vesper.terminal STATIC
-    host/keymap.cpp
     host/pty.cpp
     ui/pty_source/pty_source.cpp
     ui/terminal/terminal.cpp)
@@ -13,16 +10,14 @@ add_library(vesper.terminal STATIC
 # consumer already reaches them through.
 target_include_directories(vesper.terminal PUBLIC ${CMAKE_SOURCE_DIR}/apps/terminal
                                         PUBLIC ${CMAKE_SOURCE_DIR}/assets)
-# visor.host rides along for the HostTable ABI the fold's wrapper speaks.
-target_link_libraries(vesper.terminal PUBLIC visor.ui visor.host visor.core)
+target_link_libraries(vesper.terminal PUBLIC visor.ui vesper.input)
 
 # The program itself: one Wayland client linked lean on purpose -- the
 # protocol's client half only, so the binary carries neither the compositor
 # server nor the session channel.
-if(VESPER_COMPOSITOR_LANE)
+if(TARGET vesper.wayland)
     add_executable(vesper_terminal app/terminal_app.cpp)
-    target_compile_definitions(vesper_terminal PRIVATE _GNU_SOURCE) # memfd_create
-    target_link_libraries(vesper_terminal PRIVATE vesper.terminal
+    target_link_libraries(vesper_terminal PRIVATE vesper.terminal vesper.base vesper.han16
                                           PRIVATE PkgConfig::VESPER_WAYLAND_CLIENT
                                           PRIVATE vesper.wayland.protocol)
 endif()

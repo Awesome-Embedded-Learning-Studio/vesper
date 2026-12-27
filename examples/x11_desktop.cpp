@@ -3,11 +3,16 @@
 // double click on an icon opens that icon's window and lifts it to the top,
 // its X box hides it again, quitting is the window manager's X button.
 #include "base/images/libpbm/pbm.hpp"
+#include "compositor/output/host_output.hpp"
+#include "compositor/render/software/software_renderer.hpp"
 #include "fonts/term_font.hpp"
 #include "fonts/title_font.hpp"
 #include "fonts/ui_font.hpp"
+#include "host/operations.hpp"
 #include "host/pty.hpp"
 #include "icons/desktop_icons.hpp"
+#include "runtime/desktop_frame.hpp"
+#include "shell/panel.hpp"
 #include "ui/desktop/desktop.hpp"
 #include "ui/icon/icon.hpp"
 #include "ui/pty_source/pty_source.hpp"
@@ -21,15 +26,11 @@
 #include "visor/base/geometry/size.hpp"
 #include "visor/bindings/display.hpp"
 #include "visor/bindings/x11/x11_window_host.hpp"
-#include "visor/canvas/canvas.hpp"
 #include "visor/canvas/color.hpp"
-#include "visor/canvas/pixel_traits.hpp"
 #include "visor/draw/mono_bitmap.hpp"
 #include "visor/draw/mono_font.hpp"
 #include "visor/ui/dirty_regions.hpp"
-#include "visor/ui/input_router.hpp"
 #include "visor/ui/painter.hpp"
-#include "visor/ui/run_loop.hpp"
 #include "visor/ui/text.hpp"
 #include "visor/ui/theme.hpp"
 #include "visor/ui/widgets/label/label.hpp"
@@ -64,7 +65,7 @@ constexpr RectI kWorkArea{
     .pos = PointI{0, 0},
     .size = SizeI{.w = kScreen.w, .h = kScreen.h - style::kPanelHeight},
 };
-using Frame = visor::canvas::Canvas<kScreen, visor::canvas::Xrgb8888Traits>;
+using Frame = vesper::compositor::SoftwareCanvas<kScreen>;
 
 // The color face: dusk gold over warm paper, the scheme file's own table.
 constexpr const visor::ui::Theme& desk_theme = style::kColorDeskTheme;
@@ -190,7 +191,8 @@ int main(int argc, char** argv) {
         wallpaper_view = wallpaper_image->bitmap();
     }
 
-    Desktop desktop{kScreenBounds, "VESPER", vesper::fonts::title::kTitleFont, desk_theme};
+    Desktop desktop{kScreenBounds, desk_theme};
+    vesper::shell::Panel panel{kScreenBounds, "VESPER", vesper::fonts::title::kTitleFont};
     if (wallpaper_image) {
         desktop.set_wallpaper(&wallpaper_view);
     }
@@ -293,10 +295,11 @@ int main(int argc, char** argv) {
 
     // Icons first, windows after: later children paint on top, so an open
     // window never hides behind an icon it covers.
-    if (!desktop.add_child(&tag) || !desktop.add_child(&welcome_icon) ||
-        !desktop.add_child(&term_icon) || !welcome_win.initialize() ||
-        !welcome_win.set_content(&welcome) || !desktop.add_child(&welcome_win) ||
-        !term_win.initialize() || !term_win.set_content(&term) || !desktop.add_child(&term_win)) {
+    if (!desktop.add_child(&panel) || !desktop.add_child(&tag) ||
+        !desktop.add_child(&welcome_icon) || !desktop.add_child(&term_icon) ||
+        !welcome_win.initialize() || !welcome_win.set_content(&welcome) ||
+        !desktop.add_child(&welcome_win) || !term_win.initialize() ||
+        !term_win.set_content(&term) || !desktop.add_child(&term_win)) {
         std::println(stderr, "vesper: the desktop's child table is full");
         return 1;
     }
@@ -304,21 +307,23 @@ int main(int argc, char** argv) {
     welcome_win.close();
     term_win.close();
 
-    visor::ui::InputRouter input;
     visor::ui::DirtyRegions dirty;
-    desktop.set_dirty_sink(&dirty);
-    dirty.push(kScreenBounds);
     // The keyboard arrives with the window, handed over by its opener; the
     // first pixels arrive on their own, bash's prompt through the pty.
     Frame frame;
+    vesper::compositor::HostOutput output{host};
+    vesper::compositor::SoftwareRenderer renderer{frame};
+    vesper::runtime::DesktopFrame frames{desktop, dirty, renderer, output};
+    const auto table = host.table();
     std::println("vesper: double-click an icon to open its window; the terminal runs "
                  "bash, click into it and type; quit with the window X");
     while (!host.close_requested()) {
-        static_cast<void>(
-            visor::ui::run_dirty(host.table(), desktop, input, frame, kScreen, dirty));
+        frames.dispatch_input(table);
+        static_cast<void>(frames.present(vesper::host::now_ms(table)));
         // The pty master is the loop's other sleeper: output from bash wakes
         // the desk between host ticks, a quiet desk sleeps the tick out.
-        static_cast<void>(term_source.pump(15));
+        const int delay = frames.wait_ms(vesper::host::now_ms(table));
+        static_cast<void>(term_source.pump(delay < 0 ? 15 : delay));
     }
     return 0;
 }

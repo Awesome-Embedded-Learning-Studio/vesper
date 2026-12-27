@@ -20,6 +20,15 @@
 #include <pty.h>
 
 namespace vesper::host {
+
+int PtySession::master_fd() const noexcept {
+    return master_;
+}
+
+bool PtySession::child_gone() const noexcept {
+    return gone_;
+}
+
 namespace {
 
 /// Whether one inherited environ entry's name is one of the caller's

@@ -28,10 +28,8 @@ namespace vesper::desktop {
  * The bounds are the channel's frame size, a construction-time agreement
  * the first draft bakes into both programs; the Hello word's size fields
  * stay on the wire for the day the desk lays windows out from them. Input
- * positions are folded into the child's own coordinates before they leave,
- * and the pointer button rides as the primary button: the router's
- * callbacks carry no button of their own, and the capture semantics that
- * would give one is the desk's later layer, not the child's.
+ * positions are folded into the child's own coordinates before they leave.
+ * Visor versions with separate auxiliary callbacks retain the button number.
  */
 class RemoteCanvas final : public visor::ui::Widget {
   public:
@@ -67,6 +65,10 @@ class RemoteCanvas final : public visor::ui::Widget {
     void on_pointer_down(visor::base::PointI at,
                          visor::host::Modifiers modifiers) noexcept override;
     void on_pointer_up(visor::base::PointI at) noexcept override;
+#ifdef VESPER_VISOR_AUX_INPUT
+    void on_aux_pointer_down(const visor::host::PointerDown& event) noexcept override;
+    void on_aux_pointer_up(const visor::host::PointerUp& event) noexcept override;
+#endif
     void on_pointer_move(visor::base::PointI at) noexcept override;
     void on_pointer_wheel(const visor::host::PointerWheel& wheel) noexcept override;
     [[nodiscard]] bool focusable() const noexcept override;

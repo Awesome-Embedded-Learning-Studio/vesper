@@ -43,10 +43,10 @@ class FbdevDevice {
     /// Unmaps and closes. Idempotent.
     void close() noexcept;
 
-    [[nodiscard]] bool ready() const noexcept { return map_ != nullptr; }
-    [[nodiscard]] int width() const noexcept { return width_; }
-    [[nodiscard]] int height() const noexcept { return height_; }
-    [[nodiscard]] std::uint32_t stride_bytes() const noexcept { return stride_; }
+    [[nodiscard]] bool ready() const noexcept;
+    [[nodiscard]] int width() const noexcept;
+    [[nodiscard]] int height() const noexcept;
+    [[nodiscard]] std::uint32_t stride_bytes() const noexcept;
 
     /// Expands one mono region (canvas packing: row-major, MSB first) into
     /// the mapped frame, @p on and @p off picking which XRGB8888 word each

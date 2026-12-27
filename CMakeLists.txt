@@ -19,13 +19,6 @@ endif()
 # The visor borrow: VISOR_ROOT lookup, the borrowed targets and the X11 tier.
 include(cmake/visor.cmake)
 
-# The compositor lane (the roadmap's C series): vesper as a Wayland server.
-# It comes after the visor borrow because the judgment lane links both.
-if(VESPER_BACKEND STREQUAL "all" OR VESPER_BACKEND STREQUAL "wayland")
-    include(cmake/compositor.cmake)
-    set(VESPER_COMPOSITOR_LANE ON)
-endif()
-
 # The third-party lane (zlib, libpng, libjpeg-turbo): static archives only,
 # built before the layers so the base's image module can link them.
 add_subdirectory(third_party)
@@ -39,7 +32,7 @@ if(VESPER_SANITIZE AND VESPER_TSAN)
     message(FATAL_ERROR "VESPER_SANITIZE and VESPER_TSAN are exclusive: separate build dirs, one switch each")
 endif()
 
-add_compile_options(-fno-exceptions -fno-rtti -fno-threadsafe-statics -Wall -Wextra -Werror)
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti;-fno-threadsafe-statics;-Wall;-Wextra;-Werror>")
 
 if(VESPER_SANITIZE)
     add_compile_options(-fsanitize=address,undefined)
@@ -51,51 +44,85 @@ if(VESPER_TSAN)
     add_link_options(-fsanitize=thread)
 endif()
 
+# The frame engine is available even on builds without a display server.
+add_library(vesper.compositor STATIC src/compositor/scene/scene.cpp
+                                     src/compositor/scheduler/frame_scheduler.cpp
+                                     src/compositor/composition/frame_plan.cpp)
+target_include_directories(vesper.compositor PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(vesper.compositor PUBLIC visor.core)
+
+# Keep the Visor adapter independent of device backends.
+add_library(vesper.host.operations STATIC src/host/operations.cpp)
+target_include_directories(vesper.host.operations PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(vesper.host.operations PUBLIC visor.host)
+
+add_library(vesper.software STATIC src/compositor/output/host_output.cpp
+                                   src/compositor/render/software/software_renderer.cpp)
+target_link_libraries(vesper.software PUBLIC vesper.compositor vesper.host.operations)
+
+add_library(vesper.input STATIC src/input/keymap.cpp)
+target_include_directories(vesper.input PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(vesper.input PUBLIC vesper.host.operations)
+
+if(VESPER_BACKEND STREQUAL "all" OR VESPER_BACKEND STREQUAL "wayland")
+    include(cmake/wayland.cmake)
+endif()
+
 # The session layer: the private channel to windowed children, wire words
 # plus the spawn. It sits under ui and beside host, linking only the core
 # so both the desk and the standalone children can speak it.
 add_library(vesper.session STATIC src/session/wire.cpp
                                     src/session/child_spawn.cpp)
 target_include_directories(vesper.session PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(vesper.session PUBLIC visor.core)
+target_link_libraries(vesper.session PUBLIC visor.core PRIVATE vesper.host.operations)
 
-# The app lane (the roadmap's T series): first-party programs that are guests
-# of the desk, not parts of it. It stands before ui because the desk's host
-# wiring folds text through the table that moved with the terminal lane.
-add_subdirectory(apps/terminal)
+add_library(vesper.host STATIC src/host/evdev_input.cpp src/host/fake_session_host.cpp
+                               src/host/fbdev_device.cpp)
+target_link_libraries(vesper.host PUBLIC vesper.input)
 
-# The three layers: base decodes assets, ui carries the desktop modules, host
-# wires the machine.
+add_library(vesper.base STATIC src/base/images/libpbm/pbm.cpp src/base/shared_memory.cpp)
+target_include_directories(vesper.base PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(vesper.base PUBLIC visor.core)
+
+add_library(vesper.han16 STATIC assets/fonts/han16.cpp)
+target_include_directories(vesper.han16 PRIVATE ${CMAKE_SOURCE_DIR}/assets)
+target_link_libraries(vesper.han16 PUBLIC visor.core)
+
+# Local desktop widgets contain neither the guest protocol nor an application.
 add_library(
     vesper.ui STATIC
-    src/base/images/libpbm/pbm.cpp
+    src/ui/paint_pixels.cpp
     src/ui/desktop/desktop.cpp
     src/ui/icon/icon.cpp
-    src/ui/launcher/launcher.cpp
-    src/ui/window_frame/window_frame.cpp
-    src/host/evdev_input.cpp
-    src/host/fake_session_host.cpp
-    src/host/fbdev_device.cpp
-    src/ui/remote_canvas/remote_canvas.cpp)
+    src/ui/window_frame/window_frame.cpp)
 # The asset headers live outside src as art, so assets/ joins the include
 # path: fonts arrive as "fonts/...", icons as "icons/...".
 target_include_directories(vesper.ui PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/assets)
-# The desk's host pieces fold raw key numbers into text through the table
-# that lives in the terminal lane (evdev_input, wayland_canvas). The fold
-# straddles the desk/app seam this round; its long-term home is a visor
-# upstreaming conversation, recorded in the roadmap's T-series section.
-target_link_libraries(vesper.ui PUBLIC visor.ui visor.host vesper.session vesper.terminal)
+target_link_libraries(vesper.ui PUBLIC visor.ui)
 
-# The desk-side companions of the compositor lane (ShellDesk hosting the
-# mapped toplevels, the WaylandCanvas painting guest buffers): they are
-# guests of the server half, so they ride beside it instead of inside ui,
-# keeping every ui consumer -- the fbdev lane's static link included --
-# free of the wayland and xcb system libraries.
-if(VESPER_COMPOSITOR_LANE)
-    add_library(vesper.shell STATIC src/ui/shell_desk/shell_desk.cpp
-                                    src/ui/wayland_canvas/wayland_canvas.cpp)
-    target_include_directories(vesper.shell PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(vesper.shell PUBLIC vesper.ui vesper.compositor)
+add_library(vesper.remote STATIC src/ui/remote_canvas/remote_canvas.cpp)
+target_link_libraries(vesper.remote PUBLIC vesper.ui vesper.session)
+
+add_library(vesper.shell STATIC src/shell/panel.cpp src/shell/launcher.cpp)
+target_link_libraries(vesper.shell PUBLIC vesper.ui)
+
+add_library(vesper.runtime STATIC src/runtime/desktop_frame.cpp)
+target_link_libraries(vesper.runtime PUBLIC vesper.ui vesper.compositor vesper.host.operations)
+
+if(TARGET vesper.wayland)
+    add_library(vesper.wm STATIC src/wm/window_manager.cpp src/wm/surface_input.cpp)
+    target_link_libraries(vesper.wm PUBLIC vesper.ui vesper.wayland vesper.compositor
+                                    PRIVATE vesper.input)
+    add_library(vesper.wayland.runtime STATIC src/runtime/wayland_loop.cpp
+                                              src/runtime/shell_session.cpp
+                                              src/runtime/guest_spawn.cpp)
+    target_link_libraries(vesper.wayland.runtime PUBLIC vesper.runtime vesper.wm vesper.xwayland)
+endif()
+
+add_subdirectory(apps/terminal)
+if(TARGET vesper.wayland)
+    add_subdirectory(apps/desktop_shell)
+    add_subdirectory(apps/file_manager)
 endif()
 
 enable_testing()

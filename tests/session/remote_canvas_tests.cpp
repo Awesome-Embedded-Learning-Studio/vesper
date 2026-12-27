@@ -117,6 +117,7 @@ void run_remote_canvas_tests() {
         for (std::size_t i = 0; i < kWords; ++i) {
             frame[i] = i % 2 == 0 ? 0xffc98a2dU : 0xff2b2620U;
         }
+        frame[2] = 0xff00'0000U; // A black image pixel replaces the background too.
         constexpr auto line_bytes = sizeof(vesper::session::Header) + (kWords * 4U);
         std::array<std::uint8_t, line_bytes> line{};
         VESPER_CHECK(vesper::session::write_message(line.data(), line.size(),
@@ -139,12 +140,14 @@ void run_remote_canvas_tests() {
         using ColorFrame =
             visor::canvas::Canvas<SizeI{.w = 64, .h = 64}, visor::canvas::Xrgb8888Traits>;
         ColorFrame out;
+        out.fill(0xffff'ffffU);
         visor::ui::InputRouter input;
         static_cast<void>(visor::ui::run_once(host.table(), canvas, input, out));
         VESPER_CHECK_EQ(host.get(PointI{10, 20}), 0xffc98a2dU);
         VESPER_CHECK_EQ(host.get(PointI{11, 20}), 0xff2b2620U);
-        VESPER_CHECK_EQ(host.get(PointI{17, 25}), 0xff2b2620U); // the last cell, odd index
-        VESPER_CHECK_EQ(host.get(PointI{18, 20}), 0U);          // past the face
+        VESPER_CHECK_EQ(host.get(PointI{12, 20}), 0xff00'0000U);
+        VESPER_CHECK_EQ(host.get(PointI{17, 25}), 0xff2b2620U);  // the last cell, odd index
+        VESPER_CHECK_EQ(host.get(PointI{18, 20}), 0xffff'ffffU); // past the face
     }
 
     // Input rides back: the router's key and pointer callbacks leave as
@@ -185,6 +188,45 @@ void run_remote_canvas_tests() {
             VESPER_CHECK_EQ(pointer->y, 3);
         }
     }
+
+#ifdef VESPER_VISOR_AUX_INPUT
+    // An auxiliary release outside the canvas still belongs to the pressed child.
+    {
+        Channel channel;
+        VESPER_CHECK(channel.desk >= 0);
+        if (channel.desk < 0) {
+            return;
+        }
+        RemoteCanvas canvas{kFace, channel.child};
+        channel.child = -1;
+        visor::ui::InputRouter input;
+        constexpr auto button = visor::host::kPointerSecondary;
+        visor::ui::dispatch_event(canvas, input,
+                                  visor::host::PointerDown{
+                                      .button = button,
+                                      .pos = {13, 24},
+                                      .modifiers = {.shift = true},
+                                  },
+                                  0, false);
+        visor::ui::dispatch_event(
+            canvas, input, visor::host::PointerUp{.button = button, .pos = {9, 26}}, 0, false);
+        const auto down = read_event(channel.desk);
+        const auto up = read_event(channel.desk);
+        VESPER_CHECK(down && up);
+        if (down && up) {
+            VESPER_CHECK_EQ(down->kind, vesper::session::kKindPointerDown);
+            VESPER_CHECK_EQ(down->code, button);
+            VESPER_CHECK_EQ(down->x, 3);
+            VESPER_CHECK_EQ(down->y, 4);
+            VESPER_CHECK_EQ(down->modifiers, 1U);
+            VESPER_CHECK_EQ(up->kind, vesper::session::kKindPointerUp);
+            VESPER_CHECK_EQ(up->code, button);
+            VESPER_CHECK_EQ(up->x, -1);
+            VESPER_CHECK_EQ(up->y, 6);
+        }
+        VESPER_CHECK(!read_event(channel.desk));
+    }
+#endif
 
     // The channel's ends: a Bye runs the exit handler once and the canvas
     // drops further work; the desk's own Close word crosses the other way.
