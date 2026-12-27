@@ -74,7 +74,7 @@ class Icon final : public visor::ui::Widget {
     /// The selected look: a rounded ring around the slot. No-op when the
     /// state already matches.
     void set_selected(bool on) noexcept;
-    [[nodiscard]] bool selected() const noexcept { return selected_; }
+    [[nodiscard]] bool selected() const noexcept;
 
     void on_pointer_down(visor::base::PointI at,
                          visor::host::Modifiers modifiers) noexcept override;

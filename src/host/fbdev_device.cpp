@@ -15,6 +15,22 @@
 
 namespace vesper::host {
 
+bool FbdevDevice::ready() const noexcept {
+    return map_ != nullptr;
+}
+
+int FbdevDevice::width() const noexcept {
+    return width_;
+}
+
+int FbdevDevice::height() const noexcept {
+    return height_;
+}
+
+std::uint32_t FbdevDevice::stride_bytes() const noexcept {
+    return stride_;
+}
+
 FbdevDevice::~FbdevDevice() {
     close();
 }

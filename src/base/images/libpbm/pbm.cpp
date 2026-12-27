@@ -1,14 +1,22 @@
 #include "base/images/libpbm/pbm.hpp"
 
+#include "visor/draw/mono_bitmap.hpp"
+
 #include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <span>
 #include <vector>
 
 namespace vesper::assets {
+
+visor::draw::MonoBitmap PbmImage::bitmap() const noexcept {
+    return visor::draw::MonoBitmap{.width = width, .height = height, .rows = rows};
+}
+
 namespace {
 
 // Header whitespace skips blanks and whole # comment lines, per the Netpbm

@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 #include "ui/style/style.hpp"
 
 #include "visor/base/geometry/point.hpp"
 #include "visor/base/geometry/rect.hpp"
+#include "visor/base/geometry/size.hpp"
 #include "visor/bindings/events.hpp"
 #include "visor/draw/mono_font.hpp"
 #include "visor/ui/widgets/button/button.hpp"
@@ -57,15 +59,33 @@ class WindowFrame final : public visor::ui::Widget {
     WindowFrame(visor::base::RectI bounds, std::string_view title,
                 const visor::draw::MonoFont& font, visor::base::RectI desktop_bounds) noexcept;
 
-    /// Adopts the close box. Call once after construction; false means the
-    /// child table is full, which a frame holding only its close box cannot
-    /// reach.
+    /// Adopts the title buttons. Local windows keep just the close button
+    /// unless their owner also installs a control handler.
     [[nodiscard]] bool initialize() noexcept;
+
+    enum class Mode : std::uint8_t { Floating, Snapped, Maximized, Fullscreen };
+    enum class Control : std::uint8_t { Minimize, ToggleMaximize };
+    using ControlHandler = void (*)(WindowFrame&, Control, void*) noexcept;
+    void set_on_control(ControlHandler handler, void* context = nullptr) noexcept;
+
+    /// Apply a WM placement and update all child hit targets together.
+    void arrange(visor::base::RectI box, visor::base::RectI work_area, Mode mode) noexcept;
+    void set_title(std::string_view title) noexcept;
+
+    static constexpr visor::base::SizeI kChrome{
+        .w = 2 * (1 + style::kContentPadding),
+        .h = kTitleBarHeight + 1 + (2 * style::kContentPadding),
+    };
+
+    /// Local widgets draw on the frame's solid background. A composited
+    /// guest paints directly over the desktop and any windows beneath it.
+    enum class Backing : std::uint8_t { Solid, Transparent };
 
     /// Adopts the one widget shown in the content area; false on a second
     /// call or a null widget. The widget's lifetime stays with the caller,
     /// the same stance the tree takes everywhere.
-    [[nodiscard]] bool set_content(visor::ui::Widget* content) noexcept;
+    [[nodiscard]] bool set_content(visor::ui::Widget* content,
+                                   Backing backing = Backing::Solid) noexcept;
 
     /// The band, in canvas coordinates: full width, kTitleBarHeight tall.
     [[nodiscard]] visor::base::RectI title_bar() const noexcept;
@@ -75,6 +95,8 @@ class WindowFrame final : public visor::ui::Widget {
 
     /// The close box's rectangle, exposed for judgments that click it.
     [[nodiscard]] visor::base::RectI close_box() const noexcept;
+    [[nodiscard]] visor::base::RectI maximize_box() const noexcept;
+    [[nodiscard]] visor::base::RectI minimize_box() const noexcept;
 
     /// Moves the frame's top-left corner, keeping its size. The band, the
     /// close box and the content follow through their own set_bounds calls,
@@ -108,30 +130,34 @@ class WindowFrame final : public visor::ui::Widget {
     /// desktop may call it on every press without buying repaints.
     void set_active(bool on) noexcept;
 
-    [[nodiscard]] bool active() const noexcept { return active_; }
+    [[nodiscard]] bool active() const noexcept;
 
     void on_pointer_down(visor::base::PointI at,
                          visor::host::Modifiers modifiers) noexcept override;
     void on_pointer_move(visor::base::PointI at) noexcept override;
     void on_pointer_up(visor::base::PointI at) noexcept override;
+#ifdef VESPER_VISOR_AUX_INPUT
+    void on_pointer_cancel() noexcept override;
+#endif
+    void on_double_click(visor::base::PointI at,
+                         visor::host::Modifiers modifiers) noexcept override;
 
   protected:
     void on_draw(const visor::ui::Painter& painter) const noexcept override;
 
   private:
-    /// Re-derives the close box and the content rectangle from the frame's
-    /// bounds. The frame is a small layout manager: bounds change only
-    /// through the constructor and set_position, and every change walks
-    /// through here, so the children can never strand.
     void layout_children() noexcept;
 
     /// The close box's activation lands here; Button hands back the context
     /// word given to set_on_activate, which is this frame.
     static void on_close_activated(visor::ui::Button& self, void* context) noexcept;
+    static void on_control_activated(visor::ui::Button& self, void* context) noexcept;
 
     std::string_view title_;
     visor::draw::MonoFont font_;
     visor::ui::Button close_;
+    visor::ui::Button maximize_;
+    visor::ui::Button minimize_;
     visor::ui::Widget* content_ = nullptr;
     visor::base::RectI desktop_bounds_;
     visor::base::PointI drag_offset_;
@@ -139,6 +165,10 @@ class WindowFrame final : public visor::ui::Widget {
     void* focus_context_ = nullptr;
     CloseHandler on_close_ = nullptr;
     void* close_context_ = nullptr;
+    ControlHandler on_control_ = nullptr;
+    void* control_context_ = nullptr;
+    Backing backing_ = Backing::Solid;
+    Mode mode_ = Mode::Floating;
     bool dragging_ = false;
     bool active_ = true;
 };

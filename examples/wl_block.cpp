@@ -8,8 +8,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include <poll.h>
-
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
 #include <wayland-util.h>
@@ -35,6 +33,38 @@ constexpr int kSquare = 28;
 
 // NOLINTBEGIN(misc-include-cleaner): the C client headers name their own shapes.
 struct Guest {
+    Guest() = default;
+    Guest(const Guest&) = delete;
+    Guest& operator=(const Guest&) = delete;
+
+    ~Guest() {
+        // The close event can arrive before the last frame callback. Drop
+        // local proxies even when the peer has already disconnected.
+        const auto drop = [](auto* proxy) {
+            if (proxy != nullptr) {
+                wl_proxy_destroy(reinterpret_cast<wl_proxy*>(proxy));
+            }
+        };
+        drop(beat);
+        drop(toplevel);
+        drop(role_surface);
+        drop(surface);
+        for (auto* buffer : buffers) {
+            drop(buffer);
+        }
+        drop(wm_base);
+        drop(shm);
+        drop(compositor);
+        if (words != nullptr) {
+            ::munmap(words, kPoolBytes);
+        }
+        if (display != nullptr) {
+            wl_display_disconnect(display);
+        }
+    }
+
+    wl_display* display = nullptr;
+    wl_callback* beat = nullptr;
     wl_compositor* compositor = nullptr;
     wl_shm* shm = nullptr;
     xdg_wm_base* wm_base = nullptr;
@@ -50,7 +80,6 @@ struct Guest {
     int dy = 2;
     bool configured = false;
     bool close_requested = false;
-    int beats = 0;
 };
 
 void registry_global(void* data, wl_registry* registry, std::uint32_t name, const char* interface,
@@ -113,7 +142,7 @@ void frame_done(void* data, wl_callback* callback, std::uint32_t /*callback_data
     // The beat's receipt: destroy the proxy (its one job is done) and count
     // the beat the square steps on.
     wl_callback_destroy(callback);
-    ++static_cast<Guest*>(data)->beats;
+    static_cast<Guest*>(data)->beat = nullptr;
 }
 
 const wl_callback_listener kFrame = {
@@ -145,7 +174,8 @@ void paint(const Guest& guest) noexcept {
 
 int main() {
     Guest guest;
-    wl_display* display = wl_display_connect(nullptr);
+    guest.display = wl_display_connect(nullptr);
+    wl_display* display = guest.display;
     if (display == nullptr) {
         std::println(stderr, "wl_block: no display (set WAYLAND_DISPLAY to the desk's socket)");
         return 1;
@@ -163,17 +193,24 @@ int main() {
     // The pool: one memfd, two buffers, the classic pair.
     const int fd = ::memfd_create("wl-block", 0);
     if (fd < 0 || ::ftruncate(fd, static_cast<off_t>(kPoolBytes)) != 0) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
         std::println(stderr, "wl_block: no pool");
         return 1;
     }
     void* map = ::mmap(nullptr, kPoolBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
+        ::close(fd);
         std::println(stderr, "wl_block: no mapping");
         return 1;
     }
     guest.words = static_cast<std::uint32_t*>(map);
     wl_shm_pool* pool = wl_shm_create_pool(guest.shm, fd, static_cast<std::int32_t>(kPoolBytes));
     ::close(fd);
+    if (pool == nullptr) {
+        return 1;
+    }
     for (int i = 0; i < 2; ++i) {
         const auto offset =
             static_cast<std::int32_t>(static_cast<std::size_t>(i) * kStrideWords * kHeight * 4U);
@@ -181,6 +218,9 @@ int main() {
                                                      WL_SHM_FORMAT_XRGB8888);
     }
     wl_shm_pool_destroy(pool);
+    if (guest.buffers[0] == nullptr || guest.buffers[1] == nullptr) {
+        return 1;
+    }
 
     guest.surface = wl_compositor_create_surface(guest.compositor);
     guest.role_surface = xdg_wm_base_get_xdg_surface(guest.wm_base, guest.surface);
@@ -191,36 +231,29 @@ int main() {
     wl_surface_commit(guest.surface);
     while (!guest.configured && wl_display_dispatch(display) >= 0) {
     }
+    if (!guest.configured) {
+        return 1;
+    }
 
     // The frame loop: paint, commit, wait for the desk's beat, step. The
     // desk's cadence is the bouncer's own -- whatever beat it presents on,
     // the square dances to.
     while (!guest.close_requested) {
-        const int beats_before = guest.beats;
         guest.active = 1 - guest.active;
         paint(guest);
         wl_surface_attach(guest.surface, guest.buffers[guest.active], 0, 0);
         wl_surface_damage(guest.surface, 0, 0, kWidth, kHeight);
-        wl_callback* beat = wl_surface_frame(guest.surface);
-        wl_callback_add_listener(beat, &kFrame, &guest);
+        guest.beat = wl_surface_frame(guest.surface);
+        if (guest.beat == nullptr || wl_callback_add_listener(guest.beat, &kFrame, &guest) != 0) {
+            return 1;
+        }
         wl_surface_commit(guest.surface);
         static_cast<void>(wl_display_flush(display));
-        bool stepped = false;
-        while (!stepped && !guest.close_requested) {
-            struct pollfd waiter{
-                .fd = wl_display_get_fd(display),
-                .events = POLLIN,
-                .revents = 0,
-            };
-            if (::poll(&waiter, 1, 100) == 0) {
-                stepped = true; // a desk that never beats still owes the square its steps
-                break;
-            }
+        while (guest.beat != nullptr && !guest.close_requested) {
             if (wl_display_dispatch(display) < 0) {
                 guest.close_requested = true;
                 break;
             }
-            stepped = guest.beats != beats_before;
         }
         guest.x += guest.dx;
         guest.y += guest.dy;

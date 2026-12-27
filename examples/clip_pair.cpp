@@ -152,12 +152,15 @@ void pointer_leave(void* /*data*/, wl_pointer* /*pointer*/, std::uint32_t /*seri
 void pointer_motion(void* /*data*/, wl_pointer* /*pointer*/, std::uint32_t /*time*/,
                     std::int32_t /*sx*/, std::int32_t /*sy*/) noexcept {}
 
+void pointer_axis(void* /*data*/, wl_pointer* /*pointer*/, std::uint32_t /*time*/,
+                  std::uint32_t /*axis*/, wl_fixed_t /*value*/) noexcept {}
+
 const wl_pointer_listener kPointer = {
     .enter = pointer_enter,
     .leave = pointer_leave,
     .motion = pointer_motion,
     .button = pointer_button,
-    .axis = nullptr, // the wheel's words; this car has no wheels
+    .axis = pointer_axis,
     .frame = nullptr,
     .axis_source = nullptr,
     .axis_stop = nullptr,

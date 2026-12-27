@@ -1,7 +1,8 @@
 # The eyeball lane: built when X11 is present, run by hand, never by CTest.
 if(X11_FOUND)
     add_executable(x11_desktop x11_desktop.cpp)
-    target_link_libraries(x11_desktop PRIVATE vesper.ui visor.host.x11)
+    target_link_libraries(x11_desktop PRIVATE vesper.runtime vesper.software vesper.shell
+                                              vesper.terminal vesper.base visor.host.x11)
 else()
     message(STATUS "X11 not found: the eyeball example is skipped")
 endif()
@@ -11,8 +12,9 @@ endif()
 # CTest.
 if(VESPER_WAYLAND_FOUND)
     add_executable(wayland_desktop wayland_desktop.cpp)
-    target_link_libraries(wayland_desktop PRIVATE vesper.ui visor.host.wayland
-                                                     visor.host.posix)
+    target_link_libraries(wayland_desktop PRIVATE vesper.runtime vesper.software vesper.shell
+                                                  vesper.terminal vesper.base vesper.remote
+                                                  visor.host.wayland visor.host.posix)
 else()
     message(STATUS "wayland pieces not found: the wayland eyeball example is skipped")
 endif()
@@ -28,7 +30,8 @@ target_link_libraries(d6_block_child PRIVATE vesper.session)
 # every Linux host even where no /dev/fb0 exists to run it against.
 if(VESPER_BACKEND STREQUAL "all" OR VESPER_BACKEND STREQUAL "fbdev")
     add_executable(fbdev_desktop fbdev_desktop.cpp)
-    target_link_libraries(fbdev_desktop PRIVATE vesper.ui)
+    target_link_libraries(fbdev_desktop PRIVATE vesper.runtime vesper.software vesper.shell
+                                                vesper.host vesper.terminal vesper.han16)
 endif()
 
 # The C5 live judgment's X guest: a real X11 program against the bridge.
@@ -44,9 +47,9 @@ endif()
 # optional gate the wayland eyeball lane does.
 if(VESPER_WAYLAND_FOUND)
     add_executable(compositor_desktop compositor_desktop.cpp)
-    target_link_libraries(compositor_desktop PRIVATE vesper.ui visor.host.wayland
-                                                     vesper.compositor vesper.shell
-                                                     visor.host.posix)
+    add_dependencies(compositor_desktop vesper_panel vesper_dock vesper_files vesper_terminal)
+    target_link_libraries(compositor_desktop PRIVATE vesper.wayland.runtime vesper.software vesper.shell
+                                                     vesper.input visor.host.wayland visor.host.posix)
 else()
     message(STATUS "wayland pieces not found: the compositor eyeball example is skipped")
 endif()

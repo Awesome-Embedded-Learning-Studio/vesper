@@ -3,6 +3,7 @@
 
 #include "fonts/demo_font.hpp"
 #include "host/fake_session_host.hpp"
+#include "shell/panel.hpp"
 #include "ui/desktop/desktop.hpp"
 
 #include "visor/base/geometry/point.hpp"
@@ -48,18 +49,20 @@ constexpr visor::draw::MonoBitmap kWallpaper{
 
 void run_desktop_tests() {
     // The panel is the one deliberate ink on a fresh desk: every lit pixel
-    // must lie inside panel_bounds(), and the panel's fill must be lit.
+    // must lie inside the mounted panel, and the panel's fill must be lit.
     // The banner label paints in the background ink on that fill, so its
     // box carries holes rather than extra ink -- a hole proves it drew.
     FakeSessionHost host{480, 320};
-    Desktop desktop{kScreenBounds, "VESPER", vesper::fonts::kDemoFont, visor::ui::kLightTheme};
+    Desktop desktop{kScreenBounds, visor::ui::kLightTheme};
+    vesper::shell::Panel panel{kScreenBounds, "VESPER", vesper::fonts::kDemoFont};
+    VESPER_CHECK(desktop.add_child(&panel));
     Frame frame;
     visor::ui::render_window(desktop, frame, kScreenBounds, host.table());
     VESPER_CHECK_EQ(host.flush_count(), 1);
     VESPER_CHECK(host.regions()[0] == kScreenBounds);
 
-    const RectI panel_bounds = desktop.panel_bounds();
-    const RectI banner_bounds = desktop.banner().bounds();
+    const RectI panel_bounds = panel.bounds();
+    const RectI banner_bounds = panel.banner().bounds();
     int lit_above_panel = 0;
     int unlit_in_banner = 0;
     for (int y = 0; y < kScreen.h; ++y) {
@@ -77,12 +80,14 @@ void run_desktop_tests() {
     VESPER_CHECK_EQ(lit_above_panel, 0);
     VESPER_CHECK(host.get(PointI{kScreen.w - 2, panel_bounds.pos.y + 1})); // panel fill
     VESPER_CHECK(unlit_in_banner > 0);                                     // the name cut out of it
+    VESPER_CHECK(desktop.remove_child(&panel));
+    visor::ui::render_window(desktop, frame, kScreenBounds, host.table());
+    VESPER_CHECK(!host.get(PointI{kScreen.w - 2, panel_bounds.pos.y + 1}));
 
     // The dirty path: the first frame is the caller's debt, one round pays
     // it, and a round that changed nothing submits nothing.
     FakeSessionHost dirty_host{480, 320};
-    Desktop dirty_desktop{kScreenBounds, "VESPER", vesper::fonts::kDemoFont,
-                          visor::ui::kLightTheme};
+    Desktop dirty_desktop{kScreenBounds, visor::ui::kLightTheme};
     visor::ui::InputRouter input;
     visor::ui::DirtyRegions dirty;
     dirty_desktop.set_dirty_sink(&dirty);
@@ -105,8 +110,7 @@ void run_desktop_tests() {
     // host, the ground beside them reads unlit, and setting the picture owed
     // the whole desk on its own -- no manual push, one round pays it.
     FakeSessionHost paper_host{480, 320};
-    Desktop paper_desktop{kScreenBounds, "VESPER", vesper::fonts::kDemoFont,
-                          visor::ui::kLightTheme};
+    Desktop paper_desktop{kScreenBounds, visor::ui::kLightTheme};
     visor::ui::DirtyRegions paper_dirty;
     paper_desktop.set_dirty_sink(&paper_dirty);
     paper_desktop.set_wallpaper(&kWallpaper);

@@ -2,6 +2,7 @@
 
 #include <span>
 
+#include "ui/paint_pixels.hpp"
 #include "ui/style/style.hpp"
 
 #include "visor/base/geometry/point.hpp"
@@ -23,6 +24,10 @@ using visor::base::PointI;
 using visor::base::RectI;
 using visor::base::SizeI;
 using visor::canvas::ColorRole;
+
+bool Icon::selected() const noexcept {
+    return selected_;
+}
 
 Icon::Icon(RectI bounds, std::span<const Layer> layers, std::string_view caption,
            const visor::draw::MonoFont& font) noexcept
@@ -95,7 +100,7 @@ void Icon::on_draw(const visor::ui::Painter& painter) const noexcept {
 
     const int art_x = bounds().pos.x + ((bounds().size.w - art_w) / 2);
     for (const Layer& layer : layers_) {
-        painter.draw_bitmap(PointI{art_x, block_top}, *layer.art, layer.ink, 1);
+        paint_mask(painter, PointI{art_x, block_top}, *layer.art, layer.ink);
     }
 
     const visor::base::SizeI caption_size = visor::draw::measure_text(font_, caption_, 1);

@@ -72,8 +72,7 @@ int lit_pixels(const vesper::host::FakeSessionHost& host) {
 
 void tab_keeps_terminal_focus() {
     {
-        vesper::desktop::Desktop root{kScreenBounds, "VESPER", vesper::fonts::kDemoFont,
-                                      style::kColorDeskTheme};
+        vesper::desktop::Desktop root{kScreenBounds, style::kColorDeskTheme};
         Terminal term{kFullTerm, vesper::fonts::kDemoFont};
         Terminal sibling{kSmallTerm, vesper::fonts::kDemoFont};
         RecordingSource source;
@@ -104,11 +103,7 @@ void tab_keeps_terminal_focus() {
     }
 }
 
-} // namespace
-
-void run_terminal_tests() {
-    tab_keeps_terminal_focus();
-
+void run_grid_tests() {
     // Grid derivation: the bounds cut into whole cells, cursor home, every
     // cell born blank.
     {
@@ -136,13 +131,8 @@ void run_terminal_tests() {
     // hanzi, so this also proves the codepoint -- not the bytes -- is what
     // the grid keeps.
     {
-        const visor::draw::MonoFont kHan{
-            .line_height = visor::assets::han16::kLineHeight,
-            .glyphs = visor::assets::han16::kGlyphs,
-            .bits = visor::assets::han16::kBits,
-        };
-        Terminal term{kFullTerm, vesper::fonts::kDemoFont, &kHan};
-        term.receive("\xE4\xBD\xA0\xE5\xA5\xBD");  // U+4F60 U+597D
+        Terminal term{kFullTerm, vesper::fonts::kDemoFont, &vesper::fonts::kHan16};
+        term.receive("\xE4\xBD\xA0\xE5\xA5\xBD"); // U+4F60 U+597D
         VESPER_CHECK_EQ(term.cell(0, 0), U'\u4F60');
         VESPER_CHECK_EQ(term.cell(2, 0), U'\u597D');
         VESPER_CHECK_EQ(term.cursor_col(), 4);
@@ -154,11 +144,6 @@ void run_terminal_tests() {
     // it the very same codepoint leaves the band untouched (the caret has
     // stepped past column zero by then).
     {
-        const visor::draw::MonoFont kHan{
-            .line_height = visor::assets::han16::kLineHeight,
-            .glyphs = visor::assets::han16::kGlyphs,
-            .bits = visor::assets::han16::kBits,
-        };
         const auto unlit_in_first_cell = [](Terminal& term) {
             vesper::host::FakeSessionHost host{480, 320};
             LoopbackSource loop{term};
@@ -175,7 +160,7 @@ void run_terminal_tests() {
             }
             return unlit;
         };
-        Terminal with_han{kFullTerm, vesper::fonts::kDemoFont, &kHan};
+        Terminal with_han{kFullTerm, vesper::fonts::kDemoFont, &vesper::fonts::kHan16};
         with_han.receive("\xE4\xBD\xA0");
         VESPER_CHECK(unlit_in_first_cell(with_han) > 0);
 
@@ -197,7 +182,8 @@ void run_terminal_tests() {
     // swallow the next character.
     {
         Terminal term{kFullTerm, vesper::fonts::kDemoFont};
-        term.receive("\xE4" "A");
+        term.receive("\xE4"
+                     "A");
         VESPER_CHECK_EQ(term.cell(0, 0), U'A');
         VESPER_CHECK_EQ(term.cursor_col(), 1);
     }
@@ -246,7 +232,9 @@ void run_terminal_tests() {
         VESPER_CHECK_EQ(term.cursor_col(), 1);
         VESPER_CHECK_EQ(term.cursor_row(), 2);
     }
+}
 
+void run_input_and_paint_tests() {
     // The echo chain: focus, router, code-to-byte, loopback, grid. This is
     // the D3 flagship judgment's logic half -- a keystroke the X11 host
     // would deliver as a code point paints itself through the whole seam.
@@ -355,7 +343,9 @@ void run_terminal_tests() {
         }
         VESPER_CHECK(unlit_band > 0);
     }
+}
 
+void run_escape_tests() {
     // ANSI, the trio a real prompt emits plus the swallow rules: erase in
     // line after a carriage return (the prompt redraw), cursor position,
     // erase in screen, tab stops, private sequences eaten whole.
@@ -412,11 +402,11 @@ void run_terminal_tests() {
         term.receive("\r");      // home
         term.receive("\x1b[2C"); // skip "> "
         VESPER_CHECK_EQ(term.cursor_col(), 2);
-        term.receive("\x1b[K");                // clear the word from the pen on
+        term.receive("\x1b[K");                 // clear the word from the pen on
         VESPER_CHECK_EQ(term.cell(0, 0), U'>'); // the prompt survives
         VESPER_CHECK_EQ(term.cell(1, 0), U' ');
         VESPER_CHECK_EQ(term.cell(2, 0), U' '); // the old word is gone
-        term.receive("ec");                    // the new word arrives
+        term.receive("ec");                     // the new word arrives
         VESPER_CHECK_EQ(term.cell(2, 0), U'e');
         VESPER_CHECK_EQ(term.cell(3, 0), U'c');
     }
@@ -451,6 +441,9 @@ void run_terminal_tests() {
         VESPER_CHECK_EQ(term.cell(8, 0), U'B');
         VESPER_CHECK_EQ(term.cursor_col(), 9);
     }
+}
+
+void run_color_tests() {
     // The caret on a color canvas: one cell of the scheme's accent, the
     // desk's gold, instead of the paper the mono screen folded it into.
     {
@@ -562,4 +555,14 @@ void run_terminal_tests() {
         VESPER_CHECK(ink_count(host, 0xff00cd00, 0) > 0);  // the dress rode to row 0
         VESPER_CHECK(ink_count(host, 0xff00cd00, 1) == 0); // and left its old row
     }
+}
+
+} // namespace
+
+void run_terminal_tests() {
+    tab_keeps_terminal_focus();
+    run_grid_tests();
+    run_input_and_paint_tests();
+    run_escape_tests();
+    run_color_tests();
 }

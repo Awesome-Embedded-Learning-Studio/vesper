@@ -11,11 +11,36 @@
 // change is a diff of dots.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include "visor/draw/mono_bitmap.hpp"
 
 namespace vesper::examples {
+
+// Two layers for the Files icon: a tabbed folder and the seam on its lip.
+inline constexpr auto kFolderBits = [] {
+    std::array<std::uint8_t, 72> rows{};
+    for (std::size_t y = 4; y < 21; ++y) {
+        rows[y * 3] = 0x3f;
+        rows[(y * 3) + 1] = y < 7 ? 0xe0 : 0xff;
+        rows[(y * 3) + 2] = y < 7 ? 0 : 0xfc;
+    }
+    return rows;
+}();
+inline constexpr auto kFolderSeam = [] {
+    std::array<std::uint8_t, 72> rows{};
+    rows[27] = 0x3f;
+    rows[28] = 0xff;
+    rows[29] = 0xfc;
+    return rows;
+}();
+inline constexpr visor::draw::MonoBitmap kFolderArt{.width = 24, .height = 24, .rows = kFolderBits};
+inline constexpr visor::draw::MonoBitmap kFolderEdge{
+    .width = 24,
+    .height = 24,
+    .rows = kFolderSeam,
+};
 
 inline constexpr std::array<std::uint8_t, 72> kWindowFrameBits{
     0x00, 0x00, 0x00, // ........................

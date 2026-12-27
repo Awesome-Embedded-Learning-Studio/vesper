@@ -2,6 +2,7 @@
 #include "testing.hpp"
 
 #include "host/fake_session_host.hpp"
+#include "host/operations.hpp"
 
 #include "visor/base/geometry/point.hpp"
 #include "visor/base/geometry/rect.hpp"
@@ -10,6 +11,7 @@
 #include "visor/bindings/events.hpp"
 #include "visor/bindings/events/key_words.hpp"
 #include "visor/bindings/events/pointer_words.hpp"
+#include "visor/bindings/host.hpp"
 #include "visor/canvas/canvas.hpp"
 
 #include <cstddef>
@@ -36,7 +38,7 @@ void run_fake_host_tests() {
     // The table is fully wired and describes the fixed screen.
     VESPER_CHECK(table.flush != nullptr);
     VESPER_CHECK(table.poll_event != nullptr);
-    VESPER_CHECK(table.clock_ms != nullptr);
+    VESPER_CHECK(vesper::host::has_clock(table));
     VESPER_CHECK_EQ(table.info.screen.w, 64);
     VESPER_CHECK_EQ(table.info.screen.h, 32);
     VESPER_CHECK(table.info.format == visor::host::PixelFormat::Mono1);
@@ -46,7 +48,7 @@ void run_fake_host_tests() {
     frame.set_clear(false);
     VESPER_CHECK((frame.set(PointI{10, 5}, true)));
     VESPER_CHECK((frame.set(PointI{63, 31}, true)));
-    VESPER_CHECK(table.submit_frame(frame));
+    VESPER_CHECK(vesper::host::submit_frame(table, frame));
     VESPER_CHECK_EQ(host.flush_count(), 1);
     VESPER_CHECK_EQ(host.regions().size(), (std::size_t{1}));
     VESPER_CHECK(host.regions()[0] == kFull);
@@ -62,8 +64,8 @@ void run_fake_host_tests() {
     constexpr int stride = static_cast<int>(Frame::kStrideBytes);
     VESPER_CHECK((frame.set(PointI{5, 5}, true)));
     const std::uint8_t* top_row = frame.pixels().data() + static_cast<std::ptrdiff_t>(4 * stride);
-    VESPER_CHECK((table.submit_region(RectI{.pos = PointI{0, 4}, .size = SizeI{.w = 8, .h = 8}},
-                                      top_row, stride)));
+    VESPER_CHECK(vesper::host::submit_region(
+        table, RectI{.pos = PointI{0, 4}, .size = SizeI{.w = 8, .h = 8}}, top_row, stride));
     VESPER_CHECK_EQ(host.flush_count(), 2);
     VESPER_CHECK_EQ(host.regions().size(), (std::size_t{1}));
     VESPER_CHECK((host.regions()[0] == RectI{.pos = PointI{0, 4}, .size = SizeI{.w = 8, .h = 8}}));
@@ -79,11 +81,11 @@ void run_fake_host_tests() {
         .format = static_cast<visor::host::PixelFormat>(9),
     };
     host.table().flush(host.table().context, wrong_format);
-    VESPER_CHECK((table.submit_region(kFull, nullptr, stride)));
-    VESPER_CHECK((table.submit_region(RectI{.pos = PointI{0, 0}, .size = SizeI{.w = 0, .h = 0}},
-                                      &dummy, stride)));
-    VESPER_CHECK((table.submit_region(RectI{.pos = PointI{60, 0}, .size = SizeI{.w = 8, .h = 32}},
-                                      &dummy, stride)));
+    VESPER_CHECK(vesper::host::submit_region(table, kFull, nullptr, stride));
+    VESPER_CHECK(vesper::host::submit_region(
+        table, RectI{.pos = PointI{0, 0}, .size = SizeI{.w = 0, .h = 0}}, &dummy, stride));
+    VESPER_CHECK(vesper::host::submit_region(
+        table, RectI{.pos = PointI{60, 0}, .size = SizeI{.w = 8, .h = 32}}, &dummy, stride));
     VESPER_CHECK_EQ(host.rejected_count(), 4);
     VESPER_CHECK_EQ(host.regions().size(), (std::size_t{1})); // the sub-region from above
     VESPER_CHECK(!host.get(PointI{30, 15}));                  // empty rect left nothing behind
@@ -92,12 +94,12 @@ void run_fake_host_tests() {
     VESPER_CHECK((host.push_event(visor::host::PointerMove{.pos = PointI{1, 2}})));
     VESPER_CHECK(host.push_event(visor::host::KeyDown{.code = 65}));
     visor::host::Event out;
-    VESPER_CHECK(table.poll(out));
+    VESPER_CHECK(vesper::host::poll(table, out));
     VESPER_CHECK(std::holds_alternative<visor::host::PointerMove>(out));
     VESPER_CHECK((std::get<visor::host::PointerMove>(out).pos == PointI{1, 2}));
-    VESPER_CHECK(table.poll(out));
+    VESPER_CHECK(vesper::host::poll(table, out));
     VESPER_CHECK(std::holds_alternative<visor::host::KeyDown>(out));
-    VESPER_CHECK(!table.poll(out));
+    VESPER_CHECK(!vesper::host::poll(table, out));
 
     // A full feed refuses the newcomer and reports the drop.
     for (int i = 0; i < 15; ++i) {
@@ -108,17 +110,27 @@ void run_fake_host_tests() {
     // The residents survived: fifteen still waiting (thirteen here, the two
     // earlier ones were drained above).
     int drained = 0;
-    while (table.poll(out)) {
+    while (vesper::host::poll(table, out)) {
         ++drained;
     }
     VESPER_CHECK_EQ(drained, 15);
 
     // The scripted clock starts at zero and walks by advance_ms.
-    VESPER_CHECK_EQ(table.now_ms(), (std::uint64_t{0}));
+    VESPER_CHECK_EQ(vesper::host::now_ms(table), (std::uint64_t{0}));
     host.advance_ms(5);
-    VESPER_CHECK_EQ(table.now_ms(), (std::uint64_t{5}));
+    VESPER_CHECK_EQ(vesper::host::now_ms(table), (std::uint64_t{5}));
     host.advance_ms(7);
-    VESPER_CHECK_EQ(table.now_ms(), (std::uint64_t{12}));
+    VESPER_CHECK_EQ(vesper::host::now_ms(table), (std::uint64_t{12}));
+
+    // Both Visor APIs preserve the same defaults for an unwired table.
+    const visor::host::HostTable empty{};
+    VESPER_CHECK(!vesper::host::has_clock(empty));
+    VESPER_CHECK_EQ(vesper::host::now_ms(empty), 0U);
+    VESPER_CHECK(!vesper::host::poll(empty, out));
+    VESPER_CHECK(!vesper::host::submit_frame(empty, frame));
+    VESPER_CHECK(!vesper::host::submit_region(empty, kFull, frame.pixels().data(), stride));
+    VESPER_CHECK(!vesper::host::can_spawn(empty));
+    VESPER_CHECK_EQ(vesper::host::spawn_child(empty, {}), -1);
 
     // clear_regions forgets the log, counts stay.
     host.clear_regions();
